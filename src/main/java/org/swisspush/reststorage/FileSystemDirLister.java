@@ -101,25 +101,8 @@ public class FileSystemDirLister {
             return;
         }
         Collections.sort(collection.items);
-        // Don't know exactly what we do here now. Seems we check 'limit' for a range request.
-        int n = count;
-        if (n == -1) {
-            n = collection.items.size();
-        }
-        // Don't know exactly what we do here. But it seems we evaluate 'start' of a range request.
-        if (offset > -1) {
-            if (offset >= collection.items.size() || (offset + n) >= collection.items.size() || (offset == 0 && n == -1)) {
-                promise.complete(collection);
-            } else {
-                collection.items = collection.items.subList(offset, offset + n);
-                promise.complete(collection);
-            }
-        } else {
-            // TODO: Resolve future
-            //       Previous implementation did nothing here. Why? Should we do something here?
-            //       See: "https://github.com/hiddenalpha/vertx-rest-storage/blob/v2.5.2/src/main/java/org/swisspush/reststorage/FileSystemStorage.java#L77"
-            log.warn("May we should do something here. I've no idea why old implementation did nothing.");
-        }
+        collection.paginate(offset, count);
+        promise.complete(collection);
     }
 
     private String canonicalizeVirtualPath(String path) {

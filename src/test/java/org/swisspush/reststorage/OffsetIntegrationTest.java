@@ -9,6 +9,7 @@ import org.swisspush.reststorage.redis.RedisStorageIntegrationTestCase;
 
 import static io.restassured.RestAssured.given;
 import static io.restassured.RestAssured.with;
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.core.IsCollectionContaining.hasItem;
 import static org.hamcrest.core.IsCollectionContaining.hasItems;
 import static org.hamcrest.core.IsNot.not;
@@ -97,6 +98,22 @@ public class OffsetIntegrationTest extends RedisStorageIntegrationTestCase {
         given().param("delta", 0).when().get("resources?offset=11")
                 .then().assertThat()
                 .body("resources", not(hasItems("res1","res2","res3","res4","res5","res6","res7","res8","res9","res10")) );
+        async.complete();
+    }
+
+    @Test
+    public void testLimitZeroReturnsEmptyPage(TestContext context) {
+        Async async = context.async();
+        for(int i=1; i<=10; i++) {
+            with().body("{ \"foo\": \"bar"+i+"\" }")
+                    .put("resources/res"+i);
+        }
+
+        given().param("delta", 0).when().get("resources/?limit=0")
+                .then().assertThat().statusCode(200).body("resources", empty());
+
+        given().param("delta", 0).when().get("resources/?offset=2&limit=0")
+                .then().assertThat().statusCode(200).body("resources", empty());
         async.complete();
     }
 

@@ -1,6 +1,5 @@
 package org.swisspush.reststorage.mocks;
 
-import io.vertx.core.AsyncResult;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.buffer.Buffer;
@@ -67,12 +66,7 @@ public class FailFastVertxAsyncFile implements AsyncFile {
     }
 
     @Override
-    public void write(Buffer data, Handler<AsyncResult<Void>> handler) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public void end(Handler<AsyncResult<Void>> handler) {
+    public Future<Void> end() {
         throw new UnsupportedOperationException(msg);
     }
 
@@ -88,25 +82,10 @@ public class FailFastVertxAsyncFile implements AsyncFile {
 
 
     @Override
-    public void close(Handler<AsyncResult<Void>> handler) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public void write(Buffer buffer, long position, Handler<AsyncResult<Void>> handler) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
     public Future<Void> write(Buffer buffer, long position) {
         throw new UnsupportedOperationException(msg);
     }
 
-
-    @Override
-    public AsyncFile read(Buffer buffer, int i, long l, int i1, Handler<AsyncResult<Buffer>> handler) {
-        throw new UnsupportedOperationException(msg);
-    }
 
     @Override
     public Future<Buffer> read(Buffer buffer, int offset, long position, int length) {
@@ -118,11 +97,6 @@ public class FailFastVertxAsyncFile implements AsyncFile {
         throw new UnsupportedOperationException(msg);
     }
 
-
-    @Override
-    public AsyncFile flush(Handler<AsyncResult<Void>> handler) {
-        throw new UnsupportedOperationException(msg);
-    }
 
     @Override
     public AsyncFile setReadPos(long l) {
@@ -165,32 +139,12 @@ public class FailFastVertxAsyncFile implements AsyncFile {
     }
 
     @Override
-    public AsyncFileLock tryLock() {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
     public AsyncFileLock tryLock(long position, long size, boolean shared) {
         throw new UnsupportedOperationException(msg);
     }
 
     @Override
-    public Future<AsyncFileLock> lock() {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public void lock(Handler<AsyncResult<AsyncFileLock>> handler) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
     public Future<AsyncFileLock> lock(long position, long size, boolean shared) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public void lock(long position, long size, boolean shared, Handler<AsyncResult<AsyncFileLock>> handler) {
         throw new UnsupportedOperationException(msg);
     }
 }

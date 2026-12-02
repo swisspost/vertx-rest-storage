@@ -4,11 +4,13 @@ import io.netty.util.internal.StringUtil;
 import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
 import io.vertx.core.Vertx;
+import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.http.HttpServerResponse;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
-import io.vertx.core.streams.Pump;
+import io.vertx.core.streams.ReadStream;
+import io.vertx.core.streams.WriteStream;
 import io.vertx.ext.auth.authentication.AuthenticationProvider;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
@@ -126,13 +128,27 @@ public class RestStorageHandler implements Handler<HttpServerRequest> {
             rsp.headers().add(CONTENT_LENGTH.getName(), "" + documentResource.length);
             rsp.headers().add(CONTENT_TYPE.getName(), "application/json; charset=utf-8");
             rsp.setStatusCode(StatusCode.OK.getStatusCode());
-            final Pump pump = Pump.pump(documentResource.readStream, rsp);
             documentResource.readStream.endHandler(nothing -> {
                 documentResource.closeHandler.handle(null);
                 ctx.response().end();
             });
-            pump.start();
+            pump(documentResource.readStream, rsp);
         }, getCleanupResourcesAmountContextOrConfig(ctx));
+    }
+
+    /**
+     * Pumps data from the read stream to the write stream respecting back pressure. Neither ends the
+     * write stream nor registers an end handler on the read stream.
+     */
+    private static void pump(ReadStream<Buffer> readStream, WriteStream<Buffer> writeStream) {
+        final Handler<Void> drainHandler = v -> readStream.resume();
+        readStream.handler(data -> {
+            writeStream.write(data);
+            if (writeStream.writeQueueFull()) {
+                readStream.pause();
+                writeStream.drainHandler(drainHandler);
+            }
+        });
     }
 
     private String getCleanupResourcesAmountContextOrConfig(RoutingContext ctx) {
@@ -297,7 +313,6 @@ public class RestStorageHandler implements Handler<HttpServerRequest> {
                             }
                             rsp.headers().add(CONTENT_LENGTH.getName(), "" + documentResource.length);
                             rsp.headers().add(CONTENT_TYPE.getName(), mimeType);
-                            final Pump pump = Pump.pump(documentResource.readStream, rsp);
                             documentResource.readStream.endHandler(nothing -> {
                                 documentResource.closeHandler.handle(null);
                                 rsp.end();
@@ -306,7 +321,7 @@ public class RestStorageHandler implements Handler<HttpServerRequest> {
                                 exceptionFactory.newException("TODO error handling", ex)));
                             documentResource.readStream.exceptionHandler((Throwable ex) -> log.error("stacktrace",
                                 exceptionFactory.newException("TODO error handling", ex)));
-                            pump.start();
+                            pump(documentResource.readStream, rsp);
                         }
                     }
                 } else {
@@ -534,8 +549,7 @@ public class RestStorageHandler implements Handler<HttpServerRequest> {
                 resourceErrorHandler.handle(exceptionFactory.newException(exc));
             }
         });
-        final Pump pump = Pump.pump(request, resource.writeStream);
-        pump.start();
+        pump(request, resource.writeStream);
     }
 
     private void deleteResource(RoutingContext ctx) {
@@ -779,12 +793,11 @@ public class RestStorageHandler implements Handler<HttpServerRequest> {
                             }
                             rsp.headers().add(CONTENT_LENGTH.getName(), "" + documentResource.length);
                             rsp.headers().add(CONTENT_TYPE.getName(), mimeType);
-                            final Pump pump = Pump.pump(documentResource.readStream, rsp);
                             documentResource.readStream.endHandler(nothing -> {
                                 documentResource.closeHandler.handle(null);
                                 rsp.end();
                             });
-                            pump.start();
+                            pump(documentResource.readStream, rsp);
                             // TODO: exception handlers
 
                         } else {

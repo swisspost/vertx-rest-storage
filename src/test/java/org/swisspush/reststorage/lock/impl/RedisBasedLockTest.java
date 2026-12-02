@@ -46,7 +46,7 @@ public class RedisBasedLockTest {
     @BeforeClass
     public static void setupLock(){
         vertx = Vertx.vertx();
-        RedisAPI redisAPI = RedisAPI.api(new RedisClient(vertx, new NetClientOptions(), new PoolOptions(), new RedisStandaloneConnectOptions(), TracingPolicy.IGNORE));
+        RedisAPI redisAPI = RedisAPI.api(new RedisClient(vertx, new NetClientOptions(), new PoolOptions(), () -> Future.succeededFuture(new RedisStandaloneConnectOptions()), TracingPolicy.IGNORE));
         redisBasedLock = new RedisBasedLock(() -> Future.succeededFuture(redisAPI), newRestStorageWastefulExceptionFactory());
     }
 

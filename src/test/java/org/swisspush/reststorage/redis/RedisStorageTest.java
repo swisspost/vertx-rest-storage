@@ -138,24 +138,16 @@ public class RedisStorageTest {
     public void testStorageListReturnsPathsWithoutLoadingResourceBodies(TestContext testContext) {
         Async async = testContext.async();
 
-        when(redisAPI.scan(eq(Arrays.asList("0", "MATCH", "rest-storage:resources:some:path:*", "COUNT", "1000")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    return scanResponse("0",
-                            "rest-storage:resources:some:path:b:c",
-                            "rest-storage:resources:some:path:a");
-                }
-            });
-            return null;
-        });
+        stubScan("0", "rest-storage:resources:some:path:*", "1000", scanResponse("0",
+                "rest-storage:resources:some:path:b:c",
+                "rest-storage:resources:some:path:a"));
         stubZmscoreAllActive();
 
         storage.list("/some/path", 1000, null, 0, event -> {
             testContext.assertFalse(event.error);
             testContext.assertTrue(event.exists);
             testContext.assertEquals(Arrays.asList("/some/path/a", "/some/path/b/c"), event.paths);
-            verify(redisAPI, never()).hmget(anyList(), any(Handler.class));
+            verify(redisAPI, never()).hmget(anyList());
             async.complete();
         });
     }
@@ -164,19 +156,11 @@ public class RedisStorageTest {
     public void testStorageListReturnsNestedFileNamesAsDocumentPaths(TestContext testContext) {
         Async async = testContext.async();
 
-        when(redisAPI.scan(eq(Arrays.asList("0", "MATCH", "rest-storage:resources:data:myService:vehicles:*", "COUNT", "1000")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    return scanResponse("0",
-                            "rest-storage:resources:data:myService:vehicles:vehicle-1:components:component-1:stuff",
-                            "rest-storage:resources:data:myService:vehicles:vehicle-1:components:component-1:more:more-1:a",
-                            "rest-storage:resources:data:myService:vehicles:vehicle-1:components:component-1:more:more-1:b",
-                            "rest-storage:resources:data:myService:vehicles:vehicle-2:components:component-2:more:more-2:a");
-                }
-            });
-            return null;
-        });
+        stubScan("0", "rest-storage:resources:data:myService:vehicles:*", "1000", scanResponse("0",
+                "rest-storage:resources:data:myService:vehicles:vehicle-1:components:component-1:stuff",
+                "rest-storage:resources:data:myService:vehicles:vehicle-1:components:component-1:more:more-1:a",
+                "rest-storage:resources:data:myService:vehicles:vehicle-1:components:component-1:more:more-1:b",
+                "rest-storage:resources:data:myService:vehicles:vehicle-2:components:component-2:more:more-2:a"));
         stubZmscoreAllActive();
 
         storage.list("/data/myService/vehicles", 1000, null, 0, event -> {
@@ -186,7 +170,7 @@ public class RedisStorageTest {
                     "/data/myService/vehicles/vehicle-1/components/component-1/more/more-1/b",
                     "/data/myService/vehicles/vehicle-1/components/component-1/stuff",
                     "/data/myService/vehicles/vehicle-2/components/component-2/more/more-2/a"), event.paths);
-            verify(redisAPI, never()).hmget(anyList(), any(Handler.class));
+            verify(redisAPI, never()).hmget(anyList());
             async.complete();
         });
     }
@@ -195,15 +179,8 @@ public class RedisStorageTest {
     public void testStorageListPassesClientCursorToScanAndReturnsNextCursor(TestContext testContext) {
         Async async = testContext.async();
 
-        when(redisAPI.scan(eq(Arrays.asList("42", "MATCH", "rest-storage:resources:some:path:*", "COUNT", "1000")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    return scanResponse("99", "rest-storage:resources:some:path:a");
-                }
-            });
-            return null;
-        });
+        stubScan("42", "rest-storage:resources:some:path:*", "1000",
+                scanResponse("99", "rest-storage:resources:some:path:a"));
         stubZmscoreAllActive();
 
         storage.list("/some/path", 1000, null, 42, event -> {
@@ -223,15 +200,8 @@ public class RedisStorageTest {
         Async async = testContext.async();
         String largeUnsignedCursor = "3000000000"; // exceeds Integer.MAX_VALUE but fits comfortably in a long
 
-        when(redisAPI.scan(eq(Arrays.asList("0", "MATCH", "rest-storage:resources:some:path:*", "COUNT", "1000")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    return scanResponse(largeUnsignedCursor, "rest-storage:resources:some:path:a");
-                }
-            });
-            return null;
-        });
+        stubScan("0", "rest-storage:resources:some:path:*", "1000",
+                scanResponse(largeUnsignedCursor, "rest-storage:resources:some:path:a"));
         stubZmscoreAllActive();
 
         storage.list("/some/path", 1000, null, 0, event -> {
@@ -247,15 +217,8 @@ public class RedisStorageTest {
     public void testStorageListWithoutCursorScansFromZeroAndReportsCompletionCursor(TestContext testContext) {
         Async async = testContext.async();
 
-        when(redisAPI.scan(eq(Arrays.asList("0", "MATCH", "rest-storage:resources:some:path:*", "COUNT", "1000")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    return scanResponse("0", "rest-storage:resources:some:path:a");
-                }
-            });
-            return null;
-        });
+        stubScan("0", "rest-storage:resources:some:path:*", "1000",
+                scanResponse("0", "rest-storage:resources:some:path:a"));
         stubZmscoreAllActive();
 
         storage.list("/some/path", 1000, null, 0, event -> {
@@ -270,15 +233,8 @@ public class RedisStorageTest {
     public void testStorageListFilterIsIncludedInScanMatchPattern(TestContext testContext) {
         Async async = testContext.async();
 
-        when(redisAPI.scan(eq(Arrays.asList("0", "MATCH", "rest-storage:resources:some:path:*more*", "COUNT", "1000")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    return scanResponse("0", "rest-storage:resources:some:path:more-1:a");
-                }
-            });
-            return null;
-        });
+        stubScan("0", "rest-storage:resources:some:path:*more*", "1000",
+                scanResponse("0", "rest-storage:resources:some:path:more-1:a"));
         stubZmscoreAllActive();
 
         storage.list("/some/path", 1000, "more", 0, event -> {
@@ -297,18 +253,10 @@ public class RedisStorageTest {
         // round that exceeded the limit.
         Async async = testContext.async();
 
-        when(redisAPI.scan(eq(Arrays.asList("0", "MATCH", "rest-storage:resources:some:path:*", "COUNT", "2")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    return scanResponse("0",
-                            "rest-storage:resources:some:path:a",
-                            "rest-storage:resources:some:path:b",
-                            "rest-storage:resources:some:path:c");
-                }
-            });
-            return null;
-        });
+        stubScan("0", "rest-storage:resources:some:path:*", "2", scanResponse("0",
+                "rest-storage:resources:some:path:a",
+                "rest-storage:resources:some:path:b",
+                "rest-storage:resources:some:path:c"));
         stubZmscoreAllActive();
 
         storage.list("/some/path", 2, null, 0, event -> {
@@ -323,18 +271,10 @@ public class RedisStorageTest {
     @Test
     public void testStorageListPreservesScanDuplicatesWithinAndAcrossPages(TestContext context) {
         stubZmscoreAllActive();
-        when(redisAPI.scan(eq(Arrays.asList("0", "MATCH", "rest-storage:resources:some:path:*", "COUNT", "2")),
-                any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(Future.succeededFuture(
-                    scanResponse("17", "rest-storage:resources:some:path:a", "rest-storage:resources:some:path:a")));
-            return redisAPI;
-        });
-        when(redisAPI.scan(eq(Arrays.asList("17", "MATCH", "rest-storage:resources:some:path:*", "COUNT", "2")),
-                any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(Future.succeededFuture(
-                    scanResponse("0", "rest-storage:resources:some:path:a", "rest-storage:resources:some:path:b")));
-            return redisAPI;
-        });
+        stubScan("0", "rest-storage:resources:some:path:*", "2",
+                scanResponse("17", "rest-storage:resources:some:path:a", "rest-storage:resources:some:path:a"));
+        stubScan("17", "rest-storage:resources:some:path:*", "2",
+                scanResponse("0", "rest-storage:resources:some:path:a", "rest-storage:resources:some:path:b"));
         Async async = context.async();
         storage.list("/some/path", 2, null, 0, first -> {
             context.assertFalse(first.error);
@@ -356,24 +296,16 @@ public class RedisStorageTest {
     public void testStorageListChecksExpiryWithASingleLuaCallOnRedis4(TestContext testContext) {
         Async async = testContext.async();
 
-        when(redisAPI.scan(eq(Arrays.asList("0", "MATCH", "rest-storage:resources:some:path:*", "COUNT", "1000")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    return scanResponse("0",
-                            "rest-storage:resources:some:path:a",
-                            "rest-storage:resources:some:path:b");
-                }
-            });
-            return null;
-        });
+        stubScan("0", "rest-storage:resources:some:path:*", "1000", scanResponse("0",
+                "rest-storage:resources:some:path:a",
+                "rest-storage:resources:some:path:b"));
         long past = System.currentTimeMillis() - 10_000;
         when(redisAPI.eval(eq(Arrays.asList(RedisStorage.ZMSCORE_FALLBACK_SCRIPT, "1", "rest-storage:expirable",
                 "rest-storage:resources:some:path:a", "rest-storage:resources:some:path:b"))))
                 .thenAnswer(invocation -> {
                     MultiType scores = MultiType.create(2, false);
                     scores.add(null);
-                    scores.add(BulkType.create(BufferImpl.buffer(String.valueOf(past)), false));
+                    scores.add(BulkType.create(Buffer.buffer(String.valueOf(past)), false));
                     return Future.succeededFuture(scores);
                 });
 
@@ -381,7 +313,7 @@ public class RedisStorageTest {
             testContext.assertFalse(event.error);
             testContext.assertEquals(Arrays.asList("/some/path/a"), event.paths,
                     "path b expired in the past and must be filtered out, path a has no expiry and must be kept");
-            verify(redisAPI, never()).zscore(anyString(), anyString(), any(Handler.class));
+            verify(redisAPI, never()).zscore(anyString(), anyString());
             verify(redisAPI, never()).zmscore(anyList());
             verify(redisAPI, times(1)).eval(anyList());
             async.complete();
@@ -411,7 +343,7 @@ public class RedisStorageTest {
             });
         }
         verifyZeroInteractions(redisProvider);
-        verify(redisAPI, times(1)).info(eq(Collections.singletonList("server")), any(Handler.class));
+        verify(redisAPI, times(1)).info(eq(Collections.singletonList("server")));
     }
 
     @Test
@@ -429,16 +361,17 @@ public class RedisStorageTest {
                     "rest-storage:resources:some:path:c", "rest-storage:resources:some:path:b",
                     "rest-storage:resources:some:path:a")));
             verify(redisAPI, times(supported ? 0 : 2)).eval(anyList());
-            verify(redisAPI, times(1)).info(eq(Collections.singletonList("server")), any(Handler.class));
+            verify(redisAPI, times(1)).info(eq(Collections.singletonList("server")));
         }
     }
 
     @Test
     public void testStorageListWaitsForStartupVersionCheck(TestContext context) {
         reset(redisAPI);
+        Promise<Response> infoPromise = Promise.promise();
+        when(redisAPI.info(eq(Collections.singletonList("server")))).thenReturn(infoPromise.future());
         storage = new RedisStorage(mock(Vertx.class), new ModuleConfiguration(), redisProvider, exceptionFactory);
-        ArgumentCaptor<Handler> infoHandler = ArgumentCaptor.forClass(Handler.class);
-        verify(redisAPI).info(eq(Collections.singletonList("server")), infoHandler.capture());
+        verify(redisAPI).info(eq(Collections.singletonList("server")));
         stubExpiryPage();
         Async async = context.async();
         storage.list("/some/path", 1000, null, 0, event -> {
@@ -448,9 +381,9 @@ public class RedisStorageTest {
         });
         verify(redisAPI, never()).zmscore(anyList());
         verify(redisAPI, never()).eval(anyList());
-        infoHandler.getValue().handle(Future.succeededFuture(SimpleStringType.create("redis_version:6.2.0\r\n")));
+        infoPromise.complete(SimpleStringType.create("redis_version:6.2.0\r\n"));
         verify(redisAPI, times(1)).zmscore(anyList());
-        verify(redisAPI, times(1)).info(eq(Collections.singletonList("server")), any(Handler.class));
+        verify(redisAPI, times(1)).info(eq(Collections.singletonList("server")));
     }
 
     @Test
@@ -462,7 +395,7 @@ public class RedisStorageTest {
         assertExpiryPage(context);
         verify(redisAPI, never()).zmscore(anyList());
         verify(redisAPI, times(1)).eval(anyList());
-        verify(redisAPI, never()).info(eq(Collections.singletonList("server")), any(Handler.class));
+        verify(redisAPI, never()).info(eq(Collections.singletonList("server")));
     }
 
     @Test
@@ -470,11 +403,8 @@ public class RedisStorageTest {
         for (String info : Arrays.asList("# Server\r\n", "redis_version:invalid\r\n",
                 "redis_version:999999999999.2.0\r\n")) {
             reset(redisAPI);
-            when(redisAPI.info(eq(Collections.singletonList("server")), any(Handler.class))).thenAnswer(invocation -> {
-                ((Handler<AsyncResult<Response>>) invocation.getArguments()[1])
-                        .handle(Future.succeededFuture(SimpleStringType.create(info)));
-                return redisAPI;
-            });
+            when(redisAPI.info(eq(Collections.singletonList("server"))))
+                    .thenReturn(Future.succeededFuture(SimpleStringType.create(info)));
             storage = new RedisStorage(mock(Vertx.class), new ModuleConfiguration(), redisProvider, exceptionFactory);
             stubExpiryPage();
             Async async = context.async();
@@ -487,17 +417,14 @@ public class RedisStorageTest {
             verify(redisAPI, never()).eval(anyList());
             stubRedisVersion("7.0.0");
             assertExpiryError(context, "redis_version");
-            verify(redisAPI, times(1)).info(eq(Collections.singletonList("server")), any(Handler.class));
+            verify(redisAPI, times(1)).info(eq(Collections.singletonList("server")));
         }
     }
 
     @Test
     public void testStorageListReportsInfoAndExpiryCommandFailures(TestContext context) {
         reset(redisAPI);
-        when(redisAPI.info(eq(Collections.singletonList("server")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(Future.failedFuture("INFO denied"));
-            return redisAPI;
-        });
+        when(redisAPI.info(eq(Collections.singletonList("server")))).thenReturn(Future.failedFuture("INFO denied"));
         storage = new RedisStorage(mock(Vertx.class), new ModuleConfiguration(), redisProvider, exceptionFactory);
         stubExpiryPage();
         assertExpiryError(context, "redisAPI.info([\"server\"]) failed");
@@ -520,23 +447,37 @@ public class RedisStorageTest {
     }
 
     private void stubRedisVersion(String version) {
-        when(redisAPI.info(eq(Collections.singletonList("server")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1])
-                    .handle(Future.succeededFuture(SimpleStringType.create("# Server\r\nredis_version:" + version + "\r\n")));
-            return redisAPI;
-        });
+        when(redisAPI.info(eq(Collections.singletonList("server")))).thenReturn(Future.succeededFuture(
+                SimpleStringType.create("# Server\r\nredis_version:" + version + "\r\n")));
+    }
+
+    private void stubScan(String cursor, String match, String count, Response response) {
+        when(redisAPI.scan(eq(Arrays.asList(cursor, "MATCH", match, "COUNT", count))))
+                .thenReturn(Future.succeededFuture(response));
+    }
+
+    private void stubMemoryInfo(Response response) {
+        when(redisAPI.info(eq(Collections.singletonList("memory")))).thenReturn(Future.succeededFuture(response));
+    }
+
+    private void stubMemoryInfo(String... lines) {
+        Buffer buffer = new BufferImpl();
+        for (int i = 0; i < lines.length; i++) {
+            if (i > 0) {
+                buffer.appendString(System.lineSeparator());
+            }
+            buffer.appendString(lines[i]);
+        }
+        stubMemoryInfo(BulkType.create(buffer, false));
     }
 
     private void stubExpiryPage() {
-        when(redisAPI.scan(anyList(), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(Future.succeededFuture(
-                    scanResponse("42", "rest-storage:resources:some:path:c",
-                            "rest-storage:resources:some:path:b", "rest-storage:resources:some:path:a")));
-            return redisAPI;
-        });
+        when(redisAPI.scan(anyList())).thenReturn(Future.succeededFuture(
+                scanResponse("42", "rest-storage:resources:some:path:c",
+                        "rest-storage:resources:some:path:b", "rest-storage:resources:some:path:a")));
         MultiType scores = MultiType.create(3, false);
-        scores.add(BulkType.create(BufferImpl.buffer(String.valueOf(System.currentTimeMillis() + 60_000)), false));
-        scores.add(BulkType.create(BufferImpl.buffer(String.valueOf(System.currentTimeMillis() - 60_000)), false));
+        scores.add(BulkType.create(Buffer.buffer(String.valueOf(System.currentTimeMillis() + 60_000)), false));
+        scores.add(BulkType.create(Buffer.buffer(String.valueOf(System.currentTimeMillis() - 60_000)), false));
         scores.add(null);
         when(redisAPI.eval(anyList())).thenReturn(Future.succeededFuture(scores));
         when(redisAPI.zmscore(anyList())).thenReturn(Future.succeededFuture(scores));
@@ -552,517 +493,176 @@ public class RedisStorageTest {
         });
     }
 
-    @Test
-    public void testCalculateCurrentMemoryUsageRedisClientFail(TestContext testContext) {
+    private void assertMemoryUsageAbsent(TestContext testContext) {
         Async async = testContext.async();
-
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new FailAsyncResult() {
-                @Override
-                public Throwable cause() {
-                    return new RuntimeException("Booom");
-                }
-            });
-            return null;
-        });
-
         storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
             testContext.assertTrue(optionalAsyncResult.succeeded());
             testContext.assertFalse(optionalAsyncResult.result().isPresent());
             async.complete();
         });
+    }
+
+    private void assertMemoryUsage(TestContext testContext, float expected) {
+        Async async = testContext.async();
+        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
+            testContext.assertTrue(optionalAsyncResult.succeeded());
+            testContext.assertTrue(optionalAsyncResult.result().isPresent());
+            testContext.assertEquals(expected, optionalAsyncResult.result().get());
+            async.complete();
+        });
+    }
+
+    @Test
+    public void testCalculateCurrentMemoryUsageRedisClientFail(TestContext testContext) {
+        when(redisAPI.info(eq(Collections.singletonList("memory"))))
+                .thenReturn(Future.failedFuture(new RuntimeException("Booom")));
+        assertMemoryUsageAbsent(testContext);
     }
 
     @Test
     public void testCalculateCurrentMemoryUsageMissingMemorySection(TestContext testContext) {
-        Async async = testContext.async();
+        MultiType response = MultiType.create(1, true);
+        response.add(SimpleStringType.create("data"));
 
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    MultiType response = MultiType.create(1, true);
-                    response.add(SimpleStringType.create("data"));
+        MultiType data1 = MultiType.create(1, true);
+        data1.add(SimpleStringType.create("some_property"));
+        data1.add(SimpleStringType.create("some_value"));
+        response.add(data1);
+        stubMemoryInfo(response);
 
-                    MultiType data1 = MultiType.create(1, true);
-                    data1.add(SimpleStringType.create("some_property"));
-                    data1.add(SimpleStringType.create("some_value"));
-                    response.add(data1);
-                    return response;
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertFalse(optionalAsyncResult.result().isPresent());
-            async.complete();
-        });
+        assertMemoryUsageAbsent(testContext);
     }
 
     @Test
     public void testCalculateCurrentMemoryUsageMissingTotalSystemMemory(TestContext testContext) {
-        Async async = testContext.async();
+        MultiType response = MultiType.create(1, true);
+        response.add(SimpleStringType.create("memory"));
 
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    MultiType response = MultiType.create(1, true);
-                    response.add(SimpleStringType.create("memory"));
+        MultiType data1 = MultiType.create(1, true);
+        data1.add(SimpleStringType.create("some_property"));
+        data1.add(SimpleStringType.create("some_value"));
+        response.add(data1);
+        stubMemoryInfo(response);
 
-                    MultiType data1 = MultiType.create(1, true);
-                    data1.add(SimpleStringType.create("some_property"));
-                    data1.add(SimpleStringType.create("some_value"));
-                    response.add(data1);
-                    return response;
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertFalse(optionalAsyncResult.result().isPresent());
-            async.complete();
-        });
+        assertMemoryUsageAbsent(testContext);
     }
 
     @Test
     public void testCalculateCurrentMemoryUsageTotalSystemMemoryZero(TestContext testContext) {
-        Async async = testContext.async();
+        MultiType response = MultiType.create(1, true);
+        response.add(SimpleStringType.create("memory"));
 
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    MultiType response = MultiType.create(1, true);
-                    response.add(SimpleStringType.create("memory"));
+        MultiType data1 = MultiType.create(1, true);
+        data1.add(SimpleStringType.create("total_system_memory"));
+        data1.add(SimpleStringType.create("0"));
+        response.add(data1);
+        stubMemoryInfo(response);
 
-                    MultiType data1 = MultiType.create(1, true);
-                    data1.add(SimpleStringType.create("total_system_memory"));
-                    data1.add(SimpleStringType.create("0"));
-                    response.add(data1);
-                    return response;
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertFalse(optionalAsyncResult.result().isPresent());
-            async.complete();
-        });
+        assertMemoryUsageAbsent(testContext);
     }
 
     @Test
     public void testCalculateCurrentMemoryUsageTotalSystemMemoryWrongType(TestContext testContext) {
-        Async async = testContext.async();
+        MultiType response = MultiType.create(1, true);
+        response.add(SimpleStringType.create("memory"));
 
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    MultiType response = MultiType.create(1, true);
-                    response.add(SimpleStringType.create("memory"));
+        MultiType data1 = MultiType.create(1, true);
+        data1.add(SimpleStringType.create("total_system_memory"));
+        data1.add(NumberType.create(12345));
+        response.add(data1);
+        stubMemoryInfo(response);
 
-                    MultiType data1 = MultiType.create(1, true);
-                    data1.add(SimpleStringType.create("total_system_memory"));
-                    data1.add(NumberType.create(12345));
-                    response.add(data1);
-                    return response;
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertFalse(optionalAsyncResult.result().isPresent());
-            async.complete();
-        });
+        assertMemoryUsageAbsent(testContext);
     }
 
     @Test
     public void testCalculateCurrentMemoryUsageMissingUsedMemory(TestContext testContext) {
-        Async async = testContext.async();
+        MultiType response = MultiType.create(1, true);
+        response.add(SimpleStringType.create("memory"));
 
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    MultiType response = MultiType.create(2, true);
-                    response.add(SimpleStringType.create("memory"));
+        MultiType data1 = MultiType.create(2, true);
+        data1.add(SimpleStringType.create("total_system_memory"));
+        data1.add(SimpleStringType.create("1000"));
 
-                    MultiType data1 = MultiType.create(2, true);
-                    data1.add(SimpleStringType.create("total_system_memory"));
-                    data1.add(SimpleStringType.create("1000"));
+        data1.add(SimpleStringType.create("total_system_memory"));
+        data1.add(SimpleStringType.create("a_value"));
+        response.add(data1);
+        stubMemoryInfo(response);
 
-                    data1.add(SimpleStringType.create("total_system_memory"));
-                    data1.add(SimpleStringType.create("a_value"));
-                    response.add(data1);
-                    return response;
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertFalse(optionalAsyncResult.result().isPresent());
-            async.complete();
-        });
+        assertMemoryUsageAbsent(testContext);
     }
 
     @Test
     public void testCalculateCurrentMemoryUsageUsedMemoryWrongType(TestContext testContext) {
-        Async async = testContext.async();
+        MultiType response = MultiType.create(1, true);
+        response.add(SimpleStringType.create("memory"));
 
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    MultiType response = MultiType.create(1, true);
-                    response.add(SimpleStringType.create("memory"));
+        MultiType data1 = MultiType.create(2, true);
+        data1.add(SimpleStringType.create("total_system_memory"));
+        data1.add(SimpleStringType.create("12345"));
+        data1.add(SimpleStringType.create("total_system_memory"));
+        data1.add(NumberType.create(123));
+        response.add(data1);
+        stubMemoryInfo(response);
 
-                    MultiType data1 = MultiType.create(2, true);
-                    data1.add(SimpleStringType.create("total_system_memory"));
-                    data1.add(SimpleStringType.create("12345"));
-                    data1.add(SimpleStringType.create("total_system_memory"));
-                    data1.add(NumberType.create(123));
-                    response.add(data1);
-                    return response;
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertFalse(optionalAsyncResult.result().isPresent());
-            async.complete();
-        });
+        assertMemoryUsageAbsent(testContext);
     }
 
     @Test
     public void testCalculateCurrentMemoryUsageMaxmemoryFallbackWhenTotalSystemMemoryMissing(TestContext testContext) {
-        Async async = testContext.async();
-
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    Buffer buffer = new BufferImpl();
-                    buffer.appendString("used_memory:75");
-                    buffer.appendString(System.lineSeparator());
-                    buffer.appendString("maxmemory:100");
-                    return BulkType.create(buffer, false);
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertTrue(optionalAsyncResult.result().isPresent());
-            testContext.assertEquals(75.0f, optionalAsyncResult.result().get());
-            async.complete();
-        });
+        stubMemoryInfo("used_memory:75", "maxmemory:100");
+        assertMemoryUsage(testContext, 75.0f);
     }
 
     @Test
     public void testCalculateCurrentMemoryUsageMaxmemoryFallbackWhenTotalSystemMemoryZero(TestContext testContext) {
-        Async async = testContext.async();
-
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    Buffer buffer = new BufferImpl();
-                    buffer.appendString("used_memory:50");
-                    buffer.appendString(System.lineSeparator());
-                    buffer.appendString("total_system_memory:0");
-                    buffer.appendString(System.lineSeparator());
-                    buffer.appendString("maxmemory:200");
-                    return BulkType.create(buffer, false);
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertTrue(optionalAsyncResult.result().isPresent());
-            testContext.assertEquals(25.0f, optionalAsyncResult.result().get());
-            async.complete();
-        });
+        stubMemoryInfo("used_memory:50", "total_system_memory:0", "maxmemory:200");
+        assertMemoryUsage(testContext, 25.0f);
     }
 
     @Test
     public void testCalculateCurrentMemoryUsageBothTotalSystemMemoryAndMaxmemoryMissing(TestContext testContext) {
-        Async async = testContext.async();
-
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    Buffer buffer = new BufferImpl();
-                    buffer.appendString("used_memory:75");
-                    return BulkType.create(buffer, false);
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertFalse(optionalAsyncResult.result().isPresent());
-            async.complete();
-        });
+        stubMemoryInfo("used_memory:75");
+        assertMemoryUsageAbsent(testContext);
     }
 
     @Test
     public void testCalculateCurrentMemoryUsageBothTotalSystemMemoryAndMaxmemoryZero(TestContext testContext) {
-        Async async = testContext.async();
-
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    Buffer buffer = new BufferImpl();
-                    buffer.appendString("used_memory:75");
-                    buffer.appendString(System.lineSeparator());
-                    buffer.appendString("total_system_memory:0");
-                    buffer.appendString(System.lineSeparator());
-                    buffer.appendString("maxmemory:0");
-                    return BulkType.create(buffer, false);
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertFalse(optionalAsyncResult.result().isPresent());
-            async.complete();
-        });
+        stubMemoryInfo("used_memory:75", "total_system_memory:0", "maxmemory:0");
+        assertMemoryUsageAbsent(testContext);
     }
 
     @Test
     public void testCalculateCurrentMemoryUsageTotalSystemMemoryPreferredOverMaxmemory(TestContext testContext) {
-        Async async = testContext.async();
-
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    Buffer buffer = new BufferImpl();
-                    buffer.appendString("used_memory:50");
-                    buffer.appendString(System.lineSeparator());
-                    buffer.appendString("total_system_memory:100");
-                    buffer.appendString(System.lineSeparator());
-                    buffer.appendString("maxmemory:200");
-                    return BulkType.create(buffer, false);
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertTrue(optionalAsyncResult.result().isPresent());
-            testContext.assertEquals(50.0f, optionalAsyncResult.result().get());
-            async.complete();
-        });
+        stubMemoryInfo("used_memory:50", "total_system_memory:100", "maxmemory:200");
+        assertMemoryUsage(testContext, 50.0f);
     }
 
     @Test
     public void testCalculateCurrentMemoryUsageMaxmemoryEmptyValue(TestContext testContext) {
-        Async async = testContext.async();
-
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    Buffer buffer = new BufferImpl();
-                    buffer.appendString("used_memory:75");
-                    buffer.appendString(System.lineSeparator());
-                    buffer.appendString("maxmemory:");
-                    return BulkType.create(buffer, false);
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertFalse(optionalAsyncResult.result().isPresent());
-            async.complete();
-        });
+        stubMemoryInfo("used_memory:75", "maxmemory:");
+        assertMemoryUsageAbsent(testContext);
     }
 
     @Test
     public void testCalculateCurrentMemoryUsageMaxmemoryNonNumeric(TestContext testContext) {
-        Async async = testContext.async();
-
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    Buffer buffer = new BufferImpl();
-                    buffer.appendString("used_memory:75");
-                    buffer.appendString(System.lineSeparator());
-                    buffer.appendString("maxmemory:abc");
-                    return BulkType.create(buffer, false);
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertFalse(optionalAsyncResult.result().isPresent());
-            async.complete();
-        });
+        stubMemoryInfo("used_memory:75", "maxmemory:abc");
+        assertMemoryUsageAbsent(testContext);
     }
 
     @Test
     public void testCalculateCurrentMemoryUsage(TestContext testContext) {
-        Async async = testContext.async(4);
+        stubMemoryInfo("used_memory:75", "total_system_memory:100");
+        assertMemoryUsage(testContext, 75.0f);
 
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    Buffer buffer = new BufferImpl();
-                    buffer.appendString("used_memory:75");
-                    buffer.appendString(System.lineSeparator());
-                    buffer.appendString("total_system_memory:100");
-                    return BulkType.create(buffer, false);
-                }
-            });
-            return null;
-        });
+        stubMemoryInfo("used_memory:0", "total_system_memory:100");
+        assertMemoryUsage(testContext, 0.0f);
 
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertTrue(optionalAsyncResult.result().isPresent());
-            testContext.assertEquals(75.0f, optionalAsyncResult.result().get());
-            async.countDown();
-        });
+        stubMemoryInfo("used_memory:100", "total_system_memory:100");
+        assertMemoryUsage(testContext, 100.0f);
 
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    Buffer buffer = new BufferImpl();
-                    buffer.appendString("used_memory:0");
-                    buffer.appendString(System.lineSeparator());
-                    buffer.appendString("total_system_memory:100");
-                    return BulkType.create(buffer, false);
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertTrue(optionalAsyncResult.result().isPresent());
-            testContext.assertEquals(0.0f, optionalAsyncResult.result().get());
-            async.countDown();
-        });
-
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    Buffer buffer = new BufferImpl();
-                    buffer.appendString("used_memory:100");
-                    buffer.appendString(System.lineSeparator());
-                    buffer.appendString("total_system_memory:100");
-                    return BulkType.create(buffer, false);
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertTrue(optionalAsyncResult.result().isPresent());
-            testContext.assertEquals(100.0f, optionalAsyncResult.result().get());
-            async.countDown();
-        });
-
-        when(redisAPI.info(eq(Collections.singletonList("memory")), any(Handler.class))).thenAnswer(invocation -> {
-            ((Handler<AsyncResult<Response>>) invocation.getArguments()[1]).handle(new SuccessAsyncResult() {
-                @Override
-                public Response result() {
-                    Buffer buffer = new BufferImpl();
-                    buffer.appendString("used_memory:-20");
-                    buffer.appendString(System.lineSeparator());
-                    buffer.appendString("total_system_memory:100");
-                    return BulkType.create(buffer, false);
-                }
-            });
-            return null;
-        });
-
-        storage.calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> {
-            testContext.assertTrue(optionalAsyncResult.succeeded());
-            testContext.assertTrue(optionalAsyncResult.result().isPresent());
-            testContext.assertEquals(0.0f, optionalAsyncResult.result().get());
-            async.countDown();
-        });
-
-        async.awaitSuccess();
-    }
-
-    private static class SuccessAsyncResult implements AsyncResult<Response> {
-
-        @Override
-        public Response result() {
-            return null;
-        }
-
-        @Override
-        public Throwable cause() {
-            return null;
-        }
-
-        @Override
-        public boolean succeeded() {
-            return true;
-        }
-
-        @Override
-        public boolean failed() {
-            return false;
-        }
-    }
-
-    private static class FailAsyncResult implements AsyncResult<Response> {
-
-        @Override
-        public Response result() {
-            return null;
-        }
-
-        @Override
-        public Throwable cause() {
-            return null;
-        }
-
-        @Override
-        public boolean succeeded() {
-            return false;
-        }
-
-        @Override
-        public boolean failed() {
-            return true;
-        }
+        stubMemoryInfo("used_memory:-20", "total_system_memory:100");
+        assertMemoryUsage(testContext, 0.0f);
     }
 
     private static Response scanResponse(String cursor, String... keys) {

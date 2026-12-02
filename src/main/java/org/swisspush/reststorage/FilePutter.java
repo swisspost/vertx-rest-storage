@@ -64,7 +64,7 @@ public class FilePutter {
         this.tmpFileRealPath = canonicalizeVirtualPath(tmpFileVirtualPath);
         this.tmpFileParentRealPath = new File(tmpFileRealPath).getParent();
         // Prepare directory for temporary file.
-        fileSystem.mkdirs(tmpFileParentRealPath, result -> {
+        fileSystem.mkdirs(tmpFileParentRealPath).onComplete(result -> {
             if (result.succeeded()) {
                 openTmpFile();
             } else {
@@ -76,7 +76,7 @@ public class FilePutter {
 
     private void openTmpFile() {
         final FileSystem fileSystem = vertx.fileSystem();
-        fileSystem.open(tmpFileRealPath, new OpenOptions(), result -> {
+        fileSystem.open(tmpFileRealPath, new OpenOptions()).onComplete(result -> {
             if (result.succeeded()) {
                 resolveWithTmpFileResource(tmpFileRealPath, result.result());
             } else {
@@ -89,7 +89,7 @@ public class FilePutter {
     private void resolveWithTmpFileResource(String realFilePath, final AsyncFile tmpFile) {
         final DocumentResource d = new DocumentResource();
         d.writeStream = tmpFile;
-        d.closeHandler = v -> tmpFile.close(ev -> moveTmpFileToFinalDestination(d));
+        d.closeHandler = v -> tmpFile.close().onComplete(ev -> moveTmpFileToFinalDestination(d));
         d.addErrorHandler(err -> {
             log.error("Put file failed:", err);
             fileCleanupManager.cleanupFile(realFilePath, tmpFile, null);
@@ -106,7 +106,7 @@ public class FilePutter {
         }
         // Move/rename our temporary file to its final destination.
         moveToFinalDestinationAttemptCount += 1;
-        fileSystem.move(tmpFileRealPath, realPath, moveOptions, moveResult -> {
+        fileSystem.move(tmpFileRealPath, realPath, moveOptions).onComplete(moveResult -> {
             if (moveResult.succeeded()) {
                 log.debug("File stored successfully: {}", realPath);
                 d.endHandler.handle(null);
@@ -123,13 +123,13 @@ public class FilePutter {
     private void mkdirsAndTriggerMove(DocumentResource d) {
         final FileSystem fileSystem = vertx.fileSystem();
         // Creating (possibly missing) parent dirs and try again.
-        fileSystem.mkdirs(dirName(realPath), mkdirResult -> {
+        fileSystem.mkdirs(dirName(realPath)).onComplete(mkdirResult -> {
             if (mkdirResult.succeeded()) {
                 // Trigger move
                 moveTmpFileToFinalDestination(d);
             } else {
                 log.error("Failed to create parent dirs of '{}'.", realPath);
-                fileSystem.delete(tmpFileVirtualPath, deleteResult -> {
+                fileSystem.delete(tmpFileVirtualPath).onComplete(deleteResult -> {
                     if (deleteResult.failed()) {
                         log.warn("Failed to delete tmp file '{}'.", tmpFileVirtualPath);
                     }
@@ -182,7 +182,7 @@ public class FilePutter {
             if (file != null) {
                 log.trace("A file got passed. Close it now.");
                 try {
-                    file.close(closeResult -> {
+                    file.close().onComplete(closeResult -> {
                         final Throwable cause = closeResult.cause();
                         if (closeResult.succeeded()) {
                             log.trace("File successfully closed.");
@@ -215,7 +215,10 @@ public class FilePutter {
             final FileSystem fileSystem = vertx.fileSystem();
             if (realPath != null) {
                 log.trace("Deleting file '{}'.", realPath);
-                fileSystem.delete(realPath, handler);
+                final Future<Void> deleteFuture = fileSystem.delete(realPath);
+                if (handler != null) {
+                    deleteFuture.onComplete(handler);
+                }
             } else {
                 log.trace("Nothing to delete. Skip.");
                 if (handler != null) {

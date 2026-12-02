@@ -53,7 +53,7 @@ public class ReleaseLockRedisCommand implements RedisCommand {
                 return;
             }
             var redisAPI = redisEv.result();
-            redisAPI.evalsha(args, shaEv -> {
+            redisAPI.evalsha(args).onComplete(shaEv -> {
                 if( shaEv.failed() ){
                     Throwable ex = shaEv.cause();
                     String message = ex.getMessage();

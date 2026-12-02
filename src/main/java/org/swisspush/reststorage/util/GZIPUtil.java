@@ -28,20 +28,18 @@ public class GZIPUtil {
      * @param resultHandler the resultHandler is called when the compression is done
      */
     public static void compressResource(Vertx vertx, Logger log, byte[] uncompressedData, Handler<AsyncResult<byte[]>> resultHandler) {
-        vertx.executeBlocking(future -> {
+        vertx.<byte[]>executeBlocking(() -> {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
 
             try (GZIPOutputStream os = new GZIPOutputStream(baos)) {
                 os.write(uncompressedData);
             } catch (IOException ioe) {
                 log.debug("Unable to compress resource: {}", ioe.getMessage());
-                future.fail(ioe);
-                // Error, exit
-                return;
+                throw ioe;
             }
             // Success
-            future.complete(baos.toByteArray());
-        }, resultHandler);
+            return baos.toByteArray();
+        }).onComplete(resultHandler);
     }
 
     /**
@@ -53,7 +51,7 @@ public class GZIPUtil {
      * @param resultHandler the resultHandler is called when the compression is done
      */
     public static void decompressResource(Vertx vertx, Logger log, byte[] compressedData, Handler<AsyncResult<byte[]>> resultHandler) {
-        vertx.executeBlocking(future -> {
+        vertx.<byte[]>executeBlocking(() -> {
             byte[] buffer = new byte[1024];
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             try (ByteArrayInputStream bis = new ByteArrayInputStream(compressedData);
@@ -70,12 +68,10 @@ public class GZIPUtil {
 
             } catch (IOException ioe) {
                 log.debug("Unable to decompress resource: {}", ioe.getMessage());
-                future.fail(ioe);
-                // Error, exit
-                return;
+                throw ioe;
             }
             // Success
-            future.complete(baos.toByteArray());
-        }, resultHandler);
+            return baos.toByteArray();
+        }).onComplete(resultHandler);
     }
 }

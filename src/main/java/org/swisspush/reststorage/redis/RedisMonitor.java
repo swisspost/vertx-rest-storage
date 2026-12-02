@@ -54,7 +54,7 @@ public class RedisMonitor {
                 }
             });
 
-            redisAPI.zcard(expirableKey, reply -> {
+            redisAPI.zcard(expirableKey).onComplete(reply -> {
                 if (reply.succeeded()) {
                     long value = reply.result().toLong();
                     publisher.publishMetric("expirable", value);

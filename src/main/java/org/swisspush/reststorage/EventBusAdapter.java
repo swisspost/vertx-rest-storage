@@ -6,20 +6,21 @@ import io.vertx.core.*;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.eventbus.Message;
 import io.vertx.core.http.*;
-import io.vertx.core.http.impl.HttpServerRequestInternal;
-import io.vertx.core.http.impl.headers.HeadersMultiMap;
+import io.vertx.core.internal.ContextInternal;
+import io.vertx.core.internal.http.HttpServerRequestInternal;
+import io.vertx.core.internal.http.QueryParamDecoder;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.core.net.HostAndPort;
 import io.vertx.core.net.NetSocket;
 import io.vertx.core.net.SocketAddress;
+import io.netty.buffer.ByteBufAllocator;
 import org.slf4j.Logger;
 import org.swisspush.reststorage.exception.RestStorageExceptionFactory;
 
 import javax.net.ssl.SSLSession;
-import javax.security.cert.X509Certificate;
-import java.io.PrintWriter;
-import java.io.StringWriter;
+import java.io.RandomAccessFile;
+import java.nio.channels.FileChannel;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -92,7 +93,7 @@ public class EventBusAdapter {
             if (headerArray != null) {
                 requestHeaders = fromJson(headerArray);
             } else {
-                requestHeaders = new HeadersMultiMap();
+                requestHeaders = MultiMap.caseInsensitiveMultiMap();
             }
         }
 
@@ -157,11 +158,6 @@ public class EventBusAdapter {
         }
 
         @Override
-        public String host() {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
         public long bytesRead() {
             return 0;
         }
@@ -173,7 +169,7 @@ public class EventBusAdapter {
 
                     private int statusCode;
                     private String statusMessage;
-                    private final MultiMap responseHeaders = new HeadersMultiMap();
+                    private final MultiMap responseHeaders = MultiMap.caseInsensitiveMultiMap();
                     private final Buffer responsePayload = Buffer.buffer();
 
                     @Override
@@ -294,40 +290,18 @@ public class EventBusAdapter {
                     }
 
                     @Override
-                    public void write(Buffer data, Handler<AsyncResult<Void>> handler) {
-                        responsePayload.appendBuffer(data);
-                        handler.handle(Future.succeededFuture());
-                    }
-
-                    @Override
-                    public void write(String chunk, String enc, Handler<AsyncResult<Void>> handler) {
-                        responsePayload.appendBuffer(Buffer.buffer(chunk, enc));
-                        handler.handle(Future.succeededFuture());
-                    }
-
-                    @Override
                     public Future<Void> write(String chunk) {
                         responsePayload.appendBuffer(Buffer.buffer(chunk));
                         return Future.succeededFuture();
                     }
 
                     @Override
-                    public void write(String chunk, Handler<AsyncResult<Void>> handler) {
-                        write(chunk).onComplete(handler);
-                    }
-
-                    @Override
-                    public HttpServerResponse writeContinue() {
+                    public Future<Void> writeContinue() {
                         throw new UnsupportedOperationException();
                     }
 
                     @Override
                     public Future<Void> writeEarlyHints(MultiMap headers) {
-                        throw new UnsupportedOperationException();
-                    }
-
-                    @Override
-                    public void writeEarlyHints(MultiMap headers, Handler<AsyncResult<Void>> handler) {
                         throw new UnsupportedOperationException();
                     }
 
@@ -338,33 +312,15 @@ public class EventBusAdapter {
                     }
 
                     @Override
-                    public void end(String chunk, Handler<AsyncResult<Void>> handler) {
-                        write(Buffer.buffer(chunk));
-                        end().onComplete(handler);
-                    }
-
-                    @Override
                     public Future<Void> end(String chunk, String enc) {
                         write(chunk, enc);
                         return end();
                     }
 
                     @Override
-                    public void end(String chunk, String enc, Handler<AsyncResult<Void>> handler) {
-                        write(chunk, enc);
-                        end().onComplete(handler);
-                    }
-
-                    @Override
                     public Future<Void> end(Buffer chunk) {
                         write(chunk);
                         return end();
-                    }
-
-                    @Override
-                    public void end(Buffer chunk, Handler<AsyncResult<Void>> handler) {
-                        write(chunk);
-                        end().onComplete(handler);
                     }
 
                     @Override
@@ -385,35 +341,19 @@ public class EventBusAdapter {
                     }
 
                     @Override
-                    public void end(Handler<AsyncResult<Void>> handler) {
-                        end().onComplete(handler);
-                    }
-
-                    @Override
                     public Future<Void> sendFile(String filename, long offset, long length) {
                         throw new UnsupportedOperationException();
                     }
 
-
                     @Override
-                    public HttpServerResponse sendFile(String s, Handler<AsyncResult<Void>> asyncResultHandler) {
+                    public Future<Void> sendFile(FileChannel channel, long offset, long length) {
                         throw new UnsupportedOperationException();
                     }
 
                     @Override
-                    public HttpServerResponse sendFile(String filename, long offset, Handler<AsyncResult<Void>> resultHandler) {
+                    public Future<Void> sendFile(RandomAccessFile file, long offset, long length) {
                         throw new UnsupportedOperationException();
                     }
-
-                    @Override
-                    public HttpServerResponse sendFile(String filename, long offset, long length, Handler<AsyncResult<Void>> resultHandler) {
-                        throw new UnsupportedOperationException();
-                    }
-
-                    @Override
-                    public void close() {
-                    }
-
                     @Override
                     public boolean ended() {
                         throw new UnsupportedOperationException();
@@ -445,27 +385,7 @@ public class EventBusAdapter {
                     }
 
                     @Override
-                    public int streamId() {
-                        throw new UnsupportedOperationException();
-                    }
-
-                    @Override
-                    public HttpServerResponse push(HttpMethod method, String host, String path, Handler<AsyncResult<HttpServerResponse>> handler) {
-                        throw new UnsupportedOperationException();
-                    }
-
-                    @Override
-                    public HttpServerResponse push(HttpMethod method, String path, MultiMap headers, Handler<AsyncResult<HttpServerResponse>> handler) {
-                        throw new UnsupportedOperationException();
-                    }
-
-                    @Override
-                    public HttpServerResponse push(HttpMethod method, String path, Handler<AsyncResult<HttpServerResponse>> handler) {
-                        throw new UnsupportedOperationException();
-                    }
-
-                    @Override
-                    public HttpServerResponse push(HttpMethod method, String host, String path, MultiMap headers, Handler<AsyncResult<HttpServerResponse>> handler) {
+                    public long streamId() {
                         throw new UnsupportedOperationException();
                     }
 
@@ -475,17 +395,22 @@ public class EventBusAdapter {
                     }
 
                     @Override
-                    public Future<HttpServerResponse> push(HttpMethod method, String host, String path, MultiMap headers) {
+                    public Future<Void> reset(long code) {
                         throw new UnsupportedOperationException();
                     }
 
                     @Override
-                    public boolean reset(long code) {
+                    public Future<Boolean> cancel() {
                         throw new UnsupportedOperationException();
                     }
 
                     @Override
-                    public HttpServerResponse writeCustomFrame(int type, int flags, Buffer payload) {
+                    public Future<Void> writeCustomFrame(int type, int flags, Buffer payload) {
+                        throw new UnsupportedOperationException();
+                    }
+
+                    @Override
+                    public Future<Void> writeAltSvc(String altSvc) {
                         throw new UnsupportedOperationException();
                     }
 
@@ -581,7 +506,7 @@ public class EventBusAdapter {
                         .semicolonIsNormalChar(semicolonIsNormalChar)
                         .build(uri());
                 Map<String, List<String>> prms = queryStringDecoder.parameters();
-                params = new HeadersMultiMap();
+                params = MultiMap.caseInsensitiveMultiMap();
                 if (!prms.isEmpty()) {
                     for (Map.Entry<String, List<String>> entry : prms.entrySet()) {
                         params.add(entry.getKey(), entry.getValue());
@@ -609,11 +534,6 @@ public class EventBusAdapter {
         @Override
         public SSLSession sslSession() {
             throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public X509Certificate[] peerCertificateChain() {
-            return new X509Certificate[0];
         }
 
         @Override
@@ -755,7 +675,17 @@ public class EventBusAdapter {
         }
 
         @Override
-        public Context context() {
+        public ContextInternal context() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public ByteBufAllocator allocator() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public QueryParamDecoder queryParamDecoder() {
             throw new UnsupportedOperationException();
         }
 
@@ -774,7 +704,7 @@ public class EventBusAdapter {
     }
 
     public static MultiMap fromJson(JsonArray json) {
-        MultiMap result = new HeadersMultiMap();
+        MultiMap result = MultiMap.caseInsensitiveMultiMap();
         for (Object next : json) {
             if (next instanceof JsonArray) {
                 JsonArray pair = (JsonArray) next;

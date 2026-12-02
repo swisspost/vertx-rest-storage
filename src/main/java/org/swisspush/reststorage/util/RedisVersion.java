@@ -26,7 +26,7 @@ public final class RedisVersion {
 
     public static Future<RedisVersion> readRedisVersion(RedisAPI redisAPI, RestStorageExceptionFactory exceptionFactory) {
         Promise<RedisVersion> promise = Promise.promise();
-        redisAPI.info(Collections.singletonList("server"), event -> {
+        redisAPI.info(Collections.singletonList("server")).onComplete(event -> {
             if (event.failed()) {
                 promise.fail(exceptionFactory.newException("redisAPI.info([\"server\"]) failed", event.cause()));
                 return;

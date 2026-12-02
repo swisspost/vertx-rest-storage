@@ -1,6 +1,5 @@
 package org.swisspush.reststorage.mocks;
 
-import io.vertx.core.AsyncResult;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.streams.WriteStream;
@@ -29,12 +28,7 @@ public class FailFastVertxWriteStream<T> implements WriteStream<T> {
     }
 
     @Override
-    public void write(T data, Handler<AsyncResult<Void>> handler) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public void end(Handler<AsyncResult<Void>> handler) {
+    public Future<Void> end() {
         throw new UnsupportedOperationException(msg);
     }
 

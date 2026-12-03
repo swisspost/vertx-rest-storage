@@ -249,7 +249,7 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).        thenReturn(MultiMap.caseInsensitiveMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true")
                 .add("limit", "501"));
@@ -274,7 +274,7 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).        thenReturn(MultiMap.caseInsensitiveMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true")
                 .add("limit", "notANumber"));
@@ -299,7 +299,7 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).        thenReturn(MultiMap.caseInsensitiveMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true")
                 .add("limit", "0"));
@@ -324,7 +324,7 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).        thenReturn(MultiMap.caseInsensitiveMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true")
                 .add("limit", "50"));
@@ -358,7 +358,7 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).        thenReturn(MultiMap.caseInsensitiveMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true"));
         when(listRequest.path()).thenReturn("/data");
@@ -391,7 +391,7 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).        thenReturn(MultiMap.caseInsensitiveMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true")
                 .add("cursor", "abc"));
@@ -416,7 +416,7 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).        thenReturn(MultiMap.caseInsensitiveMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true")
                 .add("cursor", "-1"));
@@ -441,7 +441,7 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).        thenReturn(MultiMap.caseInsensitiveMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true")
                 .add("cursor", "17"));

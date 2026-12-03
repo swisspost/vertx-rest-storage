@@ -34,7 +34,7 @@ public abstract class FilesystemStorageTestCase extends ConfigurableTestCase {
                 .storageAddress("rest-storage");
 
         RestStorageMod restStorageMod = new RestStorageMod();
-        vertx.deployVerticle(restStorageMod, new DeploymentOptions().setConfig(modConfig.asJsonObject()), context.asyncAssertSuccess(stringAsyncResult1 -> {
+        vertx.deployVerticle(restStorageMod, new DeploymentOptions().setConfig(modConfig.asJsonObject())).onComplete(context.asyncAssertSuccess(stringAsyncResult1 -> {
             // standard code: will called @Before every test
             RestAssured.basePath = "";
         }));
@@ -45,7 +45,7 @@ public abstract class FilesystemStorageTestCase extends ConfigurableTestCase {
         final FileSystem fileSystem = vertx.fileSystem();
         final String relPath = "./target/fileStorage/"+TEST_FILES_PATH;
         if( fileSystem.existsBlocking(relPath) ){
-            fileSystem.deleteRecursiveBlocking(relPath, true);
+            fileSystem.deleteRecursiveBlocking(relPath);
         }
     }
 }

@@ -84,26 +84,25 @@ public class FilesystemStorageTest {
             final String base = "/path/to/my/fancy";
             path = base + "/file";
             final FileSystem fileSystem = new FailFastVertxFileSystem(){
-                @Override public FileSystem exists(String s, Handler<AsyncResult<Boolean>> handler) {
+                @Override public Future<Boolean> exists(String s) {
                     s = s.replaceAll("\\\\","/"); // <-- Fix ugly operating systems.
                     if( (root+path).equals(s) ) {
                         // Report that file to store doesn't exists already.
-                        handler.handle(Future.succeededFuture(false));
+                        return Future.succeededFuture(false);
                     }else if( (root+base).equals(s) ){
                         // Report that directory already exists.
-                        handler.handle(Future.succeededFuture(true));
+                        return Future.succeededFuture(true);
                     }else if( s.matches(".*/\\.tmp/uploads/file.*\\.part") ){
-                        handler.handle(Future.succeededFuture(tmpFileOpened[0]));
+                        return Future.succeededFuture(tmpFileOpened[0]);
                     }else{
                         throw new UnsupportedOperationException( msg );
                     }
-                    return this;
                 }
-                @Override public FileSystem open(String s, OpenOptions openOptions, Handler<AsyncResult<AsyncFile>> handler) {
+                @Override public Future<AsyncFile> open(String s, OpenOptions openOptions) {
                     logger.debug( "Open file '{}'", s );
                     tmpFileOpened[0] = true;
                     final AsyncFile file = new FailFastVertxAsyncFile(){
-                        @Override public void close(Handler<AsyncResult<Void>> handler) {
+                        @Override public Future<Void> close() {
                             logger.debug("Closing file '{}'", s);
                             synchronized (errorTriggeredPtr){
                                 if( !errorTriggeredPtr[0]) testContext.fail("Must close file AFTER there was an error.");
@@ -111,26 +110,23 @@ public class FilesystemStorageTest {
                             synchronized (fileGotClosed){
                                 fileGotClosed[0] = true;
                             }
-                            handler.handle(Future.succeededFuture());
+                            return Future.succeededFuture();
                         }
                     };
-                    handler.handle(Future.succeededFuture(file));
-                    return this;
+                    return Future.succeededFuture(file);
                 }
                 @Override
-                public FileSystem delete(String s, Handler<AsyncResult<Void>> handler) {
+                public Future<Void> delete(String s) {
                     // This check may not suffice because it succeeds no matter which file gets
                     // deleted.
                     synchronized (fileGotDeleted){
                         logger.debug( "Delete recursive '{}'.", s);
                         fileGotDeleted[0] = true;
                     }
-                    if (handler != null) handler.handle(Future.succeededFuture());
-                    return this;
+                    return Future.succeededFuture();
                 }
-                @Override public FileSystem mkdirs(String s, Handler<AsyncResult<Void>> handler) {
-                    handler.handle(Future.succeededFuture(null));
-                    return this;
+                @Override public Future<Void> mkdirs(String s) {
+                    return Future.succeededFuture();
                 }
             };
             final Vertx mockedVertx = new FailFastVertx(){
@@ -203,26 +199,24 @@ public class FilesystemStorageTest {
         {
             // Mock vertx filesystem
             final FileSystem fileSystem = new FailFastVertxFileSystem(){
-                @Override public FileSystem exists(String path, Handler<AsyncResult<Boolean>> handler) {
+                @Override public Future<Boolean> exists(String path) {
                     path = path.replaceAll("\\\\", "/"); // Fix windows
                     if( path.endsWith("/my/pseudo/file/to/delete") ){
-                        handler.handle(Future.succeededFuture(true));
+                        return Future.succeededFuture(true);
                     }else{
                         throw new UnsupportedOperationException(msg);
                     }
-                    return this;
                 }
-                @Override public FileSystem deleteRecursive(String path, boolean b, Handler<AsyncResult<Void>> handler) {
+                @Override public Future<Void> deleteRecursive(String path) {
                     path = path.replaceAll("\\\\","/"); // Fix windows.
                     if( path.endsWith("/my/pseudo/file/to/delete") ){
                         leafFileDeleted[0] = true;
                     }else{
                         testContext.fail( "Got unexpected path '"+path+"'." );
                     }
-                    handler.handle(Future.succeededFuture(null));
-                    return this;
+                    return Future.succeededFuture();
                 }
-                @Override public FileSystem delete(String path, Handler<AsyncResult<Void>> handler) {
+                @Override public Future<Void> delete(String path) {
                     path = path.replaceAll("\\\\","/"); // Fix windows.
                     if( path.endsWith("/my/pseudo/file/to") ) {
                         dir_to_deleted[0] = true;
@@ -235,8 +229,7 @@ public class FilesystemStorageTest {
                     }else{
                         testContext.fail( "Got unexpected path '"+path+"'." );
                     }
-                    handler.handle(Future.succeededFuture(null));
-                    return this;
+                    return Future.succeededFuture();
                 }
             };
             // Mock vertx
@@ -288,7 +281,7 @@ public class FilesystemStorageTest {
             final FileSystem mockFileSystem = new DelegatingVertxFileSystem(realFileSystem) {
                 private static final int FOOL_COUNT = 3;
                 @Override
-                public FileSystem move(String src, String dst, CopyOptions options, Handler<AsyncResult<Void>> handler) {
+                public Future<Void> move(String src, String dst, CopyOptions options) {
                     dst = dst.replaceAll("\\\\", "/"); // <-- Fix ugly operating systems.
                     if (dst.equals(root + path)) {
                         // Victim requested to move to final file.
@@ -298,7 +291,7 @@ public class FilesystemStorageTest {
                             super.deleteBlocking(new File(dst).getParent());
                         }
                     }
-                    return super.move(src, dst, options, handler);
+                    return super.move(src, dst, options);
                 }
             };
             final Vertx mockedVertx = new FailFastVertx() {

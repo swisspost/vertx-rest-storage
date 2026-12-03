@@ -24,8 +24,8 @@ public class RedisRestStorageRunner {
                 .resourceCleanupIntervalSec(10);
 
         Vertx.vertx().deployVerticle(new RestStorageMod(),
-                new DeploymentOptions().setConfig(modConfig.asJsonObject()),
-                RedisRestStorageRunner::onDeployComplete);
+                new DeploymentOptions().setConfig(modConfig.asJsonObject()))
+                .onComplete(RedisRestStorageRunner::onDeployComplete);
     }
 
     private static void onDeployComplete(AsyncResult<String> ev) {

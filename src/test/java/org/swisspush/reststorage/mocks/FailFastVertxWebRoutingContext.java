@@ -4,13 +4,9 @@ import io.vertx.core.AsyncResult;
 import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
 import io.vertx.core.Vertx;
-import io.vertx.core.buffer.Buffer;
-import io.vertx.core.http.Cookie;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.http.HttpServerResponse;
-import io.vertx.core.json.JsonArray;
-import io.vertx.core.json.JsonObject;
 import io.vertx.ext.auth.User;
 import io.vertx.ext.web.*;
 
@@ -102,72 +98,7 @@ public class FailFastVertxWebRoutingContext implements RoutingContext {
     }
 
     @Override
-    public String normalisedPath() {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
     public String normalizedPath() {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public Cookie getCookie(String s) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public RoutingContext addCookie(Cookie cookie) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public Cookie removeCookie(String s, boolean b) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public int cookieCount() {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public Map<String, Cookie> cookieMap() {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public String getBodyAsString() {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public String getBodyAsString(String s) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public JsonObject getBodyAsJson(int i) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public JsonArray getBodyAsJsonArray(int i) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public JsonObject getBodyAsJson() {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public JsonArray getBodyAsJsonArray() {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public Buffer getBody() {
         throw new UnsupportedOperationException(msg);
     }
 
@@ -258,26 +189,6 @@ public class FailFastVertxWebRoutingContext implements RoutingContext {
 
     @Override
     public boolean failed() {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public void setBody(Buffer buffer) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public void setSession(Session session) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public void setUser(User user) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public void clearUser() {
         throw new UnsupportedOperationException(msg);
     }
 

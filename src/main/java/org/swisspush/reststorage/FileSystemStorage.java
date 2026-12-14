@@ -1,5 +1,6 @@
 package org.swisspush.reststorage;
 
+import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.Vertx;
 import io.vertx.core.file.FileProps;
@@ -14,9 +15,13 @@ import org.swisspush.reststorage.util.LockMode;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 
 public class FileSystemStorage implements Storage {
@@ -63,7 +68,7 @@ public class FileSystemStorage implements Storage {
     public void get(String path, String etag, final int offset, final int count, final Handler<Resource> handler) {
         final String fullPath = canonicalize(path);
         log.debug("GET {}", path);
-        fileSystem().exists(fullPath, booleanAsyncResult -> {
+        fileSystem().exists(fullPath).onComplete(booleanAsyncResult -> {
             if( booleanAsyncResult.failed() ){
                 String msg = "vertx.fileSystem().exists()";
                 if (log.isWarnEnabled()) {
@@ -84,7 +89,7 @@ public class FileSystemStorage implements Storage {
                 handler.handle(r);
                 return;
             }
-            fileSystem().props(fullPath, filePropsAsyncResult -> {
+            fileSystem().props(fullPath).onComplete(filePropsAsyncResult -> {
                 if( filePropsAsyncResult.failed() ){
                     String msg = "vertx.fileSystem().props()";
                     if (log.isWarnEnabled()) {
@@ -103,7 +108,7 @@ public class FileSystemStorage implements Storage {
                     fileSystemDirLister.handleListingRequest(path, offset, count, handler);
                 } else if (props.isRegularFile()) {
                     log.debug("Open file '{}' ({})", path, fullPath);
-                    fileSystem().open(fullPath, OPEN_OPTIONS_READ_ONLY, event1 -> {
+                    fileSystem().open(fullPath, OPEN_OPTIONS_READ_ONLY).onComplete(event1 -> {
                         DocumentResource d = new DocumentResource();
                         if (event1.failed()) {
                             log.warn("Failed to open '{}' for read", path, event1.cause());
@@ -139,9 +144,9 @@ public class FileSystemStorage implements Storage {
     @Override
     public void put(String path, String etag, boolean merge, long expire, String lockOwner, LockMode lockMode, long lockExpire, Handler<Resource> handler) {
         final String fullPath = canonicalize(path);
-        fileSystem().exists(fullPath, event -> {
+        fileSystem().exists(fullPath).onComplete(event -> {
             if (event.result()) {
-                fileSystem().props(fullPath, event1 -> {
+                fileSystem().props(fullPath).onComplete(event1 -> {
                     final FileProps props = event1.result();
                     if (props.isDirectory()) {
                         CollectionResource c = new CollectionResource();
@@ -156,11 +161,11 @@ public class FileSystemStorage implements Storage {
                 });
             } else {
                 final String dirName = dirName(fullPath);
-                fileSystem().exists(dirName, event1 -> {
+                fileSystem().exists(dirName).onComplete(event1 -> {
                     if (event1.result()) {
                         putFile(handler, fullPath);
                     } else {
-                        fileSystem().mkdirs(dirName, event2 -> putFile(handler, fullPath));
+                        fileSystem().mkdirs(dirName).onComplete(event2 -> putFile(handler, fullPath));
                     }
                 });
             }
@@ -193,9 +198,12 @@ public class FileSystemStorage implements Storage {
         }
         boolean finalDeleteRecursiveInFileSystem = deleteRecursiveInFileSystem;
 
-        fileSystem().exists(fullPath, event -> {
+        fileSystem().exists(fullPath).onComplete(event -> {
             if (event.result()) {
-                fileSystem().deleteRecursive(fullPath, finalDeleteRecursiveInFileSystem, event1 -> {
+                final Future<Void> deleteFuture = finalDeleteRecursiveInFileSystem
+                        ? fileSystem().deleteRecursive(fullPath)
+                        : fileSystem().delete(fullPath);
+                deleteFuture.onComplete(event1 -> {
                     Resource resource = new Resource();
                     if (event1.failed()) {
                         if(event1.cause().getCause() != null && event1.cause().getCause() instanceof DirectoryNotEmptyException){
@@ -240,7 +248,7 @@ public class FileSystemStorage implements Storage {
         }
 
         log.debug( "Delete directory if empty '{}'.", pathAbs);
-        fileSystem.delete( pathAbs , result -> {
+        fileSystem.delete(pathAbs).onComplete(result -> {
             if( result.succeeded() ){
                 // Bubbling up to parent.
                 final String parentPath = new File(path).getParent();
@@ -292,5 +300,50 @@ public class FileSystemStorage implements Storage {
     @Override
     public void storageExpand(String path, String etag, List<String> subResources, Handler<Resource> handler) {
         throw new UnsupportedOperationException("Method 'storageExpand' is not yet implemented for the FileSystemStorage");
+    }
+
+    @Override
+    public void list(String path, int limit, String filter, long cursor, Handler<PathListResource> handler) {
+        vertx.<PathListResource>executeBlocking(() -> {
+            PathListResource result = new PathListResource();
+            result.paths = new java.util.ArrayList<>();
+            Path fullPath = Path.of(canonicalize(path));
+            if (!Files.exists(fullPath)) {
+                result.exists = false;
+                return result;
+            }
+            if (Files.isRegularFile(fullPath)) {
+                return result;
+            }
+            final long offset = Math.max(cursor, 0L);
+            try (Stream<Path> pathStream = Files.walk(fullPath)) {
+                List<String> matched = pathStream
+                        .filter(Files::isRegularFile)
+                        .map(this::toStoragePath)
+                        .filter(p -> filter == null || filter.isEmpty() || p.contains(filter))
+                        .sorted()
+                        .collect(Collectors.toList());
+                // offset is clamped to matched.size() before adding limit so "offset + limit" can never
+                // overflow (both operands are then bounded by int-range values), even for an adversarial
+                // cursor up to Long.MAX_VALUE; the result is safely narrowed to int only once bounded by
+                // matched.size() (an int-indexed List).
+                long clampedOffset = Math.min(offset, matched.size());
+                int toIndex = (int) Math.min(clampedOffset + limit, matched.size());
+                if (offset < matched.size()) {
+                    result.paths.addAll(matched.subList((int) offset, toIndex));
+                }
+                result.nextCursor = toIndex < matched.size() ? toIndex : 0;
+                return result;
+            } catch (IOException e) {
+                result.error = true;
+                result.errorMessage = e.getMessage();
+                return result;
+            }
+        }).onComplete(event -> handler.handle(event.result()));
+    }
+
+    private String toStoragePath(Path path) {
+        String relativePath = Path.of(root).relativize(path).toString().replace(File.separatorChar, '/');
+        return "/" + relativePath;
     }
 }

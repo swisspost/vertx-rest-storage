@@ -54,7 +54,7 @@ public class RestStorageMod extends AbstractVerticle {
                     // in Vert.x 2x 100-continues was activated per default, in vert.x 3x it is off per default.
                     HttpServerOptions options = new HttpServerOptions().setHandle100ContinueAutomatically(true);
 
-                    vertx.createHttpServer(options).requestHandler(handler).listen(modConfig.getPort(), result -> {
+                    vertx.createHttpServer(options).requestHandler(handler).listen(modConfig.getPort()).onComplete(result -> {
                         if (result.succeeded()) {
                             new EventBusAdapter(exceptionFactory).init(vertx, modConfig.getStorageAddress(), handler);
                             promise.complete();

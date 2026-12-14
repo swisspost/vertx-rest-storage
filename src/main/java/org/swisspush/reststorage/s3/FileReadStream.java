@@ -161,23 +161,21 @@ public class FileReadStream<T> implements ReadStream<T>, Closeable {
     private void doRead(Buffer writeBuff, int offset, ByteBuffer buff, long position, Handler<AsyncResult<Buffer>> handler) {
         // ReadableByteChannel doesn't have a completion handler, so we wrap it into
         // an executeBlocking and use the future there
-        vertx.executeBlocking(future -> {
+        vertx.<Integer>executeBlocking(() -> {
             try {
-                Integer bytesRead = ch.read(buff);
-                future.complete(bytesRead);
+                return ch.read(buff);
             } catch (IOException e) {
                 log.error("Failed to read data from buffer.", e);
-                future.fail(e);
+                throw e;
             }
-
-        }, res -> {
+        }).onComplete(res -> {
 
             if (res.failed()) {
                 log.error("Failed to read data from buffer.", res.cause());
                 context.runOnContext((v) -> handler.handle(Future.failedFuture(res.cause())));
             } else {
                 // Do the completed check
-                Integer bytesRead = (Integer) res.result();
+                Integer bytesRead = res.result();
                 if (bytesRead == -1) {
                     //End of file
                     context.runOnContext((v) -> {

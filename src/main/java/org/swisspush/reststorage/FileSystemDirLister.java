@@ -1,7 +1,6 @@
 package org.swisspush.reststorage;
 
 import io.vertx.core.Handler;
-import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,11 +36,12 @@ public class FileSystemDirLister {
         // Delegate work to worker thread from thread pool.
         log.trace("Delegate to worker pool");
         final long startTimeMillis = System.currentTimeMillis();
-        vertx.executeBlocking(promise -> {
+        vertx.<CollectionResource>executeBlocking(() -> {
             log.trace("Welcome on worker-thread.");
-            listDirBlocking(path, offset, count, (Promise<CollectionResource>) (Promise<?>) promise);
+            final CollectionResource result = listDirBlocking(path, offset, count);
             log.trace("worker-thread says bye.");
-        }, event -> {
+            return result;
+        }).onComplete(event -> {
             log.trace("Welcome back on eventloop-thread.");
             if (log.isDebugEnabled()) {
                 final long durationMillis = System.currentTimeMillis() - startTimeMillis;
@@ -64,7 +64,7 @@ public class FileSystemDirLister {
         log.trace("Work delegated.");
     }
 
-    private void listDirBlocking(String path, int offset, int count, Promise<CollectionResource> promise) {
+    private CollectionResource listDirBlocking(String path, int offset, int count) throws IOException {
         //
         // HINT: This method gets executed on a worker thread!
         //
@@ -96,30 +96,10 @@ public class FileSystemDirLister {
                 resource.name = entryName;
                 collection.items.add(resource);
             });
-        } catch (IOException e) {
-            promise.fail(e);
-            return;
         }
         Collections.sort(collection.items);
-        // Don't know exactly what we do here now. Seems we check 'limit' for a range request.
-        int n = count;
-        if (n == -1) {
-            n = collection.items.size();
-        }
-        // Don't know exactly what we do here. But it seems we evaluate 'start' of a range request.
-        if (offset > -1) {
-            if (offset >= collection.items.size() || (offset + n) >= collection.items.size() || (offset == 0 && n == -1)) {
-                promise.complete(collection);
-            } else {
-                collection.items = collection.items.subList(offset, offset + n);
-                promise.complete(collection);
-            }
-        } else {
-            // TODO: Resolve future
-            //       Previous implementation did nothing here. Why? Should we do something here?
-            //       See: "https://github.com/hiddenalpha/vertx-rest-storage/blob/v2.5.2/src/main/java/org/swisspush/reststorage/FileSystemStorage.java#L77"
-            log.warn("May we should do something here. I've no idea why old implementation did nothing.");
-        }
+        collection.paginate(offset, count);
+        return collection;
     }
 
     private String canonicalizeVirtualPath(String path) {

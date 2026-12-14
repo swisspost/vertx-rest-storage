@@ -1,6 +1,5 @@
 package org.swisspush.reststorage.mocks;
 
-import io.vertx.core.AsyncResult;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
@@ -10,6 +9,8 @@ import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.HttpServerResponse;
 import io.vertx.core.net.HostAndPort;
 
+import java.io.RandomAccessFile;
+import java.nio.channels.FileChannel;
 import java.util.Set;
 
 
@@ -35,11 +36,6 @@ public class FailFastVertxHttpServerResponse implements HttpServerResponse {
 
     @Override
     public Future<Void> write(Buffer data) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public void write(Buffer data, Handler<AsyncResult<Void>> handler) {
         throw new UnsupportedOperationException(msg);
     }
 
@@ -159,22 +155,12 @@ public class FailFastVertxHttpServerResponse implements HttpServerResponse {
     }
 
     @Override
-    public void write(String chunk, String enc, Handler<AsyncResult<Void>> handler) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
     public Future<Void> write(String chunk) {
         throw new UnsupportedOperationException(msg);
     }
 
     @Override
-    public void write(String chunk, Handler<AsyncResult<Void>> handler) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public HttpServerResponse writeContinue() {
+    public Future<Void> writeContinue() {
         throw new UnsupportedOperationException(msg);
     }
 
@@ -184,17 +170,7 @@ public class FailFastVertxHttpServerResponse implements HttpServerResponse {
     }
 
     @Override
-    public void writeEarlyHints(MultiMap headers, Handler<AsyncResult<Void>> handler) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
     public Future<Void> end(String chunk) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public void end(String chunk, Handler<AsyncResult<Void>> handler) {
         throw new UnsupportedOperationException(msg);
     }
 
@@ -204,17 +180,7 @@ public class FailFastVertxHttpServerResponse implements HttpServerResponse {
     }
 
     @Override
-    public void end(String chunk, String enc, Handler<AsyncResult<Void>> handler) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
     public Future<Void> end(Buffer chunk) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public void end(Buffer chunk, Handler<AsyncResult<Void>> handler) {
         throw new UnsupportedOperationException(msg);
     }
 
@@ -224,22 +190,17 @@ public class FailFastVertxHttpServerResponse implements HttpServerResponse {
     }
 
     @Override
-    public void end(Handler<AsyncResult<Void>> handler) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
     public Future<Void> sendFile(String filename, long offset, long length) {
         throw new UnsupportedOperationException(msg);
     }
 
     @Override
-    public HttpServerResponse sendFile(String filename, long offset, long length, Handler<AsyncResult<Void>> resultHandler) {
+    public Future<Void> sendFile(FileChannel channel, long offset, long length) {
         throw new UnsupportedOperationException(msg);
     }
 
     @Override
-    public void close() {
+    public Future<Void> sendFile(RandomAccessFile file, long offset, long length) {
         throw new UnsupportedOperationException(msg);
     }
 
@@ -274,27 +235,7 @@ public class FailFastVertxHttpServerResponse implements HttpServerResponse {
     }
 
     @Override
-    public int streamId() {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public HttpServerResponse push(HttpMethod method, String host, String path, Handler<AsyncResult<HttpServerResponse>> handler) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public HttpServerResponse push(HttpMethod method, String path, MultiMap headers, Handler<AsyncResult<HttpServerResponse>> handler) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public HttpServerResponse push(HttpMethod method, String path, Handler<AsyncResult<HttpServerResponse>> handler) {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public HttpServerResponse push(HttpMethod method, String host, String path, MultiMap headers, Handler<AsyncResult<HttpServerResponse>> handler) {
+    public long streamId() {
         throw new UnsupportedOperationException(msg);
     }
 
@@ -304,17 +245,22 @@ public class FailFastVertxHttpServerResponse implements HttpServerResponse {
     }
 
     @Override
-    public Future<HttpServerResponse> push(HttpMethod method, String host, String path, MultiMap headers) {
+    public Future<Void> reset(long code) {
         throw new UnsupportedOperationException(msg);
     }
 
     @Override
-    public boolean reset(long code) {
+    public Future<Boolean> cancel() {
         throw new UnsupportedOperationException(msg);
     }
 
     @Override
-    public HttpServerResponse writeCustomFrame(int type, int flags, Buffer payload) {
+    public Future<Void> writeCustomFrame(int type, int flags, Buffer payload) {
+        throw new UnsupportedOperationException(msg);
+    }
+
+    @Override
+    public Future<Void> writeAltSvc(String altSvc) {
         throw new UnsupportedOperationException(msg);
     }
 

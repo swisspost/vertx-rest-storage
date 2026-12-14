@@ -40,7 +40,7 @@ public abstract class RedisStorageIntegrationTestCase extends ConfigurableTestCa
         updateModuleConfiguration(modConfig);
 
         RestStorageMod restStorageMod = new RestStorageMod();
-        vertx.deployVerticle(restStorageMod, new DeploymentOptions().setConfig(modConfig.asJsonObject()), context.asyncAssertSuccess(stringAsyncResult1 -> {
+        vertx.deployVerticle(restStorageMod, new DeploymentOptions().setConfig(modConfig.asJsonObject())).onComplete(context.asyncAssertSuccess(stringAsyncResult1 -> {
             // standard code: will called @Before every test
             RestAssured.basePath = "";
         }));
@@ -56,7 +56,7 @@ public abstract class RedisStorageIntegrationTestCase extends ConfigurableTestCa
     public void tearDown(TestContext context) {
         jedis.flushAll();
         jedis.close();
-        vertx.close(context.asyncAssertSuccess());
+        vertx.close().onComplete(context.asyncAssertSuccess());
     }
 
     protected void assertExpirableSetCount(TestContext testContext, Long count){

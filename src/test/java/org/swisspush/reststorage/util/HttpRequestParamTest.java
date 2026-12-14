@@ -1,7 +1,6 @@
 package org.swisspush.reststorage.util;
 
 import io.vertx.core.MultiMap;
-import io.vertx.core.http.impl.headers.HeadersMultiMap;
 import io.vertx.ext.unit.TestContext;
 import io.vertx.ext.unit.junit.VertxUnitRunner;
 import org.junit.Before;
@@ -24,7 +23,7 @@ public class HttpRequestParamTest {
 
     @Before
     public void setUp() {
-        params = new HeadersMultiMap();
+        params = MultiMap.caseInsensitiveMultiMap();
     }
 
     @Test
@@ -42,6 +41,14 @@ public class HttpRequestParamTest {
         params.clear();
         params.set("STORAGEEXPAND", "true");
         context.assertTrue(HttpRequestParam.containsParam(params, STORAGE_EXPAND_PARAMETER));
+
+        params.clear();
+        params.set("listOnly", "true");
+        context.assertTrue(HttpRequestParam.containsParam(params, LIST_ONLY_PARAMETER));
+
+        params.clear();
+        params.set("filter", ".*/(stuff|b)$");
+        context.assertTrue(HttpRequestParam.containsParam(params, FILTER_PARAMETER));
 
         params.clear();
         params.set("xstorageExpand", "true");

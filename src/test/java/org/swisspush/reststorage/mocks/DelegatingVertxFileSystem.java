@@ -1,8 +1,6 @@
 package org.swisspush.reststorage.mocks;
 
-import io.vertx.core.AsyncResult;
 import io.vertx.core.Future;
-import io.vertx.core.Handler;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.file.*;
 
@@ -18,33 +16,18 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem copy(String s, String s1, Handler<AsyncResult<Void>> handler) {
-        return delegate.copy(s, s1, handler);
+    public Future<Void> copy(String from, String to) {
+        return delegate.copy(from, to);
     }
 
     @Override
-    public Future<Void> copy(String s, String s1) {
-        return delegate.copy(s, s1);
+    public Future<Void> copy(String from, String to, CopyOptions options) {
+        return delegate.copy(from, to, options);
     }
 
     @Override
-    public FileSystem copy(String s, String s1, CopyOptions copyOptions, Handler<AsyncResult<Void>> handler) {
-        return delegate.copy(s, s1, copyOptions, handler);
-    }
-
-    @Override
-    public Future<Void> copy(String s, String s1, CopyOptions options) {
-        return delegate.copy(s, s1, options);
-    }
-
-    @Override
-    public FileSystem copyBlocking(String s, String s1) {
-        return delegate.copyBlocking(s, s1);
-    }
-
-    @Override
-    public FileSystem copyRecursive(String s, String s1, boolean b, Handler<AsyncResult<Void>> handler) {
-        return delegate.copyRecursive(s, s1, b, handler);
+    public FileSystem copyBlocking(String from, String to) {
+        return delegate.copyBlocking(from, to);
     }
 
     @Override
@@ -53,13 +36,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem copyRecursiveBlocking(String s, String s1, boolean b) {
-        return delegate.copyRecursiveBlocking(s, s1, b);
-    }
-
-    @Override
-    public FileSystem move(String s, String s1, Handler<AsyncResult<Void>> handler) {
-        return delegate.move(s, s1, handler);
+    public FileSystem copyRecursiveBlocking(String from, String to, boolean recursive) {
+        return delegate.copyRecursiveBlocking(from, to, recursive);
     }
 
     @Override
@@ -68,23 +46,13 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem move(String s, String s1, CopyOptions copyOptions, Handler<AsyncResult<Void>> handler) {
-        return delegate.move(s, s1, copyOptions, handler);
-    }
-
-    @Override
     public Future<Void> move(String from, String to, CopyOptions options) {
         return delegate.move(from, to, options);
     }
 
     @Override
-    public FileSystem moveBlocking(String s, String s1) {
-        return delegate.moveBlocking(s, s1);
-    }
-
-    @Override
-    public FileSystem truncate(String s, long l, Handler<AsyncResult<Void>> handler) {
-        return delegate.truncate(s, l, handler);
+    public FileSystem moveBlocking(String from, String to) {
+        return delegate.moveBlocking(from, to);
     }
 
     @Override
@@ -93,13 +61,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem truncateBlocking(String s, long l) {
-        return delegate.truncateBlocking(s, l);
-    }
-
-    @Override
-    public FileSystem chmod(String s, String s1, Handler<AsyncResult<Void>> handler) {
-        return delegate.chmod(s, s1, handler);
+    public FileSystem truncateBlocking(String path, long len) {
+        return delegate.truncateBlocking(path, len);
     }
 
     @Override
@@ -108,13 +71,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem chmodBlocking(String s, String s1) {
-        return delegate.chmodBlocking(s, s1);
-    }
-
-    @Override
-    public FileSystem chmodRecursive(String s, String s1, String s2, Handler<AsyncResult<Void>> handler) {
-        return delegate.chmodRecursive(s, s1, s2, handler);
+    public FileSystem chmodBlocking(String path, String perms) {
+        return delegate.chmodBlocking(path, perms);
     }
 
     @Override
@@ -123,13 +81,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem chmodRecursiveBlocking(String s, String s1, String s2) {
-        return delegate.chmodRecursiveBlocking(s, s1, s2);
-    }
-
-    @Override
-    public FileSystem chown(String s, String s1, String s2, Handler<AsyncResult<Void>> handler) {
-        return delegate.chown(s, s1, s2, handler);
+    public FileSystem chmodRecursiveBlocking(String path, String perms, String dirPerms) {
+        return delegate.chmodRecursiveBlocking(path, perms, dirPerms);
     }
 
     @Override
@@ -138,13 +91,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem chownBlocking(String s, String s1, String s2) {
-        return delegate.chownBlocking(s, s1, s2);
-    }
-
-    @Override
-    public FileSystem props(String s, Handler<AsyncResult<FileProps>> handler) {
-        return delegate.props(s, handler);
+    public FileSystem chownBlocking(String path, String user, String group) {
+        return delegate.chownBlocking(path, user, group);
     }
 
     @Override
@@ -153,13 +101,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileProps propsBlocking(String s) {
-        return delegate.propsBlocking(s);
-    }
-
-    @Override
-    public FileSystem lprops(String s, Handler<AsyncResult<FileProps>> handler) {
-        return delegate.lprops(s, handler);
+    public FileProps propsBlocking(String path) {
+        return delegate.propsBlocking(path);
     }
 
     @Override
@@ -168,13 +111,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileProps lpropsBlocking(String s) {
-        return delegate.lpropsBlocking(s);
-    }
-
-    @Override
-    public FileSystem link(String s, String s1, Handler<AsyncResult<Void>> handler) {
-        return delegate.link(s, s1, handler);
+    public FileProps lpropsBlocking(String path) {
+        return delegate.lpropsBlocking(path);
     }
 
     @Override
@@ -183,13 +121,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem linkBlocking(String s, String s1) {
-        return delegate.linkBlocking(s, s1);
-    }
-
-    @Override
-    public FileSystem symlink(String s, String s1, Handler<AsyncResult<Void>> handler) {
-        return delegate.symlink(s, s1, handler);
+    public FileSystem linkBlocking(String link, String existing) {
+        return delegate.linkBlocking(link, existing);
     }
 
     @Override
@@ -198,13 +131,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem symlinkBlocking(String s, String s1) {
-        return delegate.symlinkBlocking(s, s1);
-    }
-
-    @Override
-    public FileSystem unlink(String s, Handler<AsyncResult<Void>> handler) {
-        return delegate.unlink(s, handler);
+    public FileSystem symlinkBlocking(String link, String existing) {
+        return delegate.symlinkBlocking(link, existing);
     }
 
     @Override
@@ -213,13 +141,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem unlinkBlocking(String s) {
-        return delegate.unlinkBlocking(s);
-    }
-
-    @Override
-    public FileSystem readSymlink(String s, Handler<AsyncResult<String>> handler) {
-        return delegate.readSymlink(s, handler);
+    public FileSystem unlinkBlocking(String link) {
+        return delegate.unlinkBlocking(link);
     }
 
     @Override
@@ -228,13 +151,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public String readSymlinkBlocking(String s) {
-        return delegate.readSymlinkBlocking(s);
-    }
-
-    @Override
-    public FileSystem delete(String s, Handler<AsyncResult<Void>> handler) {
-        return delegate.delete(s, handler);
+    public String readSymlinkBlocking(String link) {
+        return delegate.readSymlinkBlocking(link);
     }
 
     @Override
@@ -243,28 +161,18 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem deleteBlocking(String s) {
-        return delegate.deleteBlocking(s);
+    public FileSystem deleteBlocking(String path) {
+        return delegate.deleteBlocking(path);
     }
 
     @Override
-    public FileSystem deleteRecursive(String s, boolean b, Handler<AsyncResult<Void>> handler) {
-        return delegate.deleteRecursive(s, b, handler);
+    public Future<Void> deleteRecursive(String path) {
+        return delegate.deleteRecursive(path);
     }
 
     @Override
-    public Future<Void> deleteRecursive(String s, boolean b) {
-        return delegate.deleteRecursive(s, b);
-    }
-
-    @Override
-    public FileSystem deleteRecursiveBlocking(String s, boolean b) {
-        return delegate.deleteRecursiveBlocking(s, b);
-    }
-
-    @Override
-    public FileSystem mkdir(String s, Handler<AsyncResult<Void>> handler) {
-        return delegate.mkdir(s, handler);
+    public FileSystem deleteRecursiveBlocking(String path) {
+        return delegate.deleteRecursiveBlocking(path);
     }
 
     @Override
@@ -273,13 +181,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem mkdirBlocking(String s) {
-        return delegate.mkdirBlocking(s);
-    }
-
-    @Override
-    public FileSystem mkdir(String s, String s1, Handler<AsyncResult<Void>> handler) {
-        return delegate.mkdir(s, s1, handler);
+    public FileSystem mkdirBlocking(String path) {
+        return delegate.mkdirBlocking(path);
     }
 
     @Override
@@ -288,13 +191,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem mkdirBlocking(String s, String s1) {
-        return delegate.mkdirBlocking(s, s1);
-    }
-
-    @Override
-    public FileSystem mkdirs(String s, Handler<AsyncResult<Void>> handler) {
-        return delegate.mkdirs(s, handler);
+    public FileSystem mkdirBlocking(String path, String perms) {
+        return delegate.mkdirBlocking(path, perms);
     }
 
     @Override
@@ -303,13 +201,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem mkdirsBlocking(String s) {
-        return delegate.mkdirsBlocking(s);
-    }
-
-    @Override
-    public FileSystem mkdirs(String s, String s1, Handler<AsyncResult<Void>> handler) {
-        return delegate.mkdirs(s, s1, handler);
+    public FileSystem mkdirsBlocking(String path) {
+        return delegate.mkdirsBlocking(path);
     }
 
     @Override
@@ -318,13 +211,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem mkdirsBlocking(String s, String s1) {
-        return delegate.mkdirsBlocking(s, s1);
-    }
-
-    @Override
-    public FileSystem readDir(String s, Handler<AsyncResult<List<String>>> handler) {
-        return delegate.readDir(s, handler);
+    public FileSystem mkdirsBlocking(String path, String perms) {
+        return delegate.mkdirsBlocking(path, perms);
     }
 
     @Override
@@ -333,13 +221,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public List<String> readDirBlocking(String s) {
-        return delegate.readDirBlocking(s);
-    }
-
-    @Override
-    public FileSystem readDir(String s, String s1, Handler<AsyncResult<List<String>>> handler) {
-        return delegate.readDir(s, s1, handler);
+    public List<String> readDirBlocking(String path) {
+        return delegate.readDirBlocking(path);
     }
 
     @Override
@@ -348,13 +231,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public List<String> readDirBlocking(String s, String s1) {
-        return delegate.readDirBlocking(s, s1);
-    }
-
-    @Override
-    public FileSystem readFile(String s, Handler<AsyncResult<Buffer>> handler) {
-        return delegate.readFile(s, handler);
+    public List<String> readDirBlocking(String path, String filter) {
+        return delegate.readDirBlocking(path, filter);
     }
 
     @Override
@@ -363,13 +241,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public Buffer readFileBlocking(String s) {
-        return delegate.readFileBlocking(s);
-    }
-
-    @Override
-    public FileSystem writeFile(String s, Buffer buffer, Handler<AsyncResult<Void>> handler) {
-        return delegate.writeFile(s, buffer, handler);
+    public Buffer readFileBlocking(String path) {
+        return delegate.readFileBlocking(path);
     }
 
     @Override
@@ -378,13 +251,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem writeFileBlocking(String s, Buffer buffer) {
-        return delegate.writeFileBlocking(s, buffer);
-    }
-
-    @Override
-    public FileSystem open(String s, OpenOptions openOptions, Handler<AsyncResult<AsyncFile>> handler) {
-        return delegate.open(s, openOptions, handler);
+    public FileSystem writeFileBlocking(String path, Buffer data) {
+        return delegate.writeFileBlocking(path, data);
     }
 
     @Override
@@ -393,13 +261,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public AsyncFile openBlocking(String s, OpenOptions openOptions) {
-        return delegate.openBlocking(s, openOptions);
-    }
-
-    @Override
-    public FileSystem createFile(String s, Handler<AsyncResult<Void>> handler) {
-        return delegate.createFile(s, handler);
+    public AsyncFile openBlocking(String path, OpenOptions options) {
+        return delegate.openBlocking(path, options);
     }
 
     @Override
@@ -408,13 +271,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem createFileBlocking(String s) {
-        return delegate.createFileBlocking(s);
-    }
-
-    @Override
-    public FileSystem createFile(String s, String s1, Handler<AsyncResult<Void>> handler) {
-        return delegate.createFile(s, s1, handler);
+    public FileSystem createFileBlocking(String path) {
+        return delegate.createFileBlocking(path);
     }
 
     @Override
@@ -423,13 +281,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem createFileBlocking(String s, String s1) {
-        return delegate.createFileBlocking(s, s1);
-    }
-
-    @Override
-    public FileSystem exists(String s, Handler<AsyncResult<Boolean>> handler) {
-        return delegate.exists(s, handler);
+    public FileSystem createFileBlocking(String path, String perms) {
+        return delegate.createFileBlocking(path, perms);
     }
 
     @Override
@@ -438,13 +291,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public boolean existsBlocking(String s) {
-        return delegate.existsBlocking(s);
-    }
-
-    @Override
-    public FileSystem fsProps(String s, Handler<AsyncResult<FileSystemProps>> handler) {
-        return delegate.fsProps(s, handler);
+    public boolean existsBlocking(String path) {
+        return delegate.existsBlocking(path);
     }
 
     @Override
@@ -453,13 +301,8 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystemProps fsPropsBlocking(String s) {
-        return delegate.fsPropsBlocking(s);
-    }
-
-    @Override
-    public FileSystem createTempDirectory(String prefix, Handler<AsyncResult<String>> handler) {
-        return delegate.createTempDirectory(prefix, handler);
+    public FileSystemProps fsPropsBlocking(String path) {
+        return delegate.fsPropsBlocking(path);
     }
 
     @Override
@@ -473,11 +316,6 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem createTempDirectory(String prefix, String perms, Handler<AsyncResult<String>> handler) {
-        return delegate.createTempDirectory(prefix, perms, handler);
-    }
-
-    @Override
     public Future<String> createTempDirectory(String prefix, String perms) {
         return delegate.createTempDirectory(prefix, perms);
     }
@@ -485,11 +323,6 @@ public class DelegatingVertxFileSystem implements FileSystem {
     @Override
     public String createTempDirectoryBlocking(String prefix, String perms) {
         return delegate.createTempDirectoryBlocking(prefix, perms);
-    }
-
-    @Override
-    public FileSystem createTempDirectory(String dir, String prefix, String perms, Handler<AsyncResult<String>> handler) {
-        return delegate.createTempDirectory(dir, prefix, perms, handler);
     }
 
     @Override
@@ -503,11 +336,6 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem createTempFile(String prefix, String suffix, Handler<AsyncResult<String>> handler) {
-        return delegate.createTempFile(prefix, suffix, handler);
-    }
-
-    @Override
     public Future<String> createTempFile(String prefix, String suffix) {
         return delegate.createTempFile(prefix, suffix);
     }
@@ -518,11 +346,6 @@ public class DelegatingVertxFileSystem implements FileSystem {
     }
 
     @Override
-    public FileSystem createTempFile(String prefix, String suffix, String perms, Handler<AsyncResult<String>> handler) {
-        return delegate.createTempFile(prefix, suffix, perms, handler);
-    }
-
-    @Override
     public Future<String> createTempFile(String prefix, String suffix, String perms) {
         return delegate.createTempFile(prefix, suffix, perms);
     }
@@ -530,11 +353,6 @@ public class DelegatingVertxFileSystem implements FileSystem {
     @Override
     public String createTempFileBlocking(String prefix, String suffix, String perms) {
         return delegate.createTempFileBlocking(prefix, suffix, perms);
-    }
-
-    @Override
-    public FileSystem createTempFile(String dir, String prefix, String suffix, String perms, Handler<AsyncResult<String>> handler) {
-        return delegate.createTempFile(dir, prefix, suffix, perms, handler);
     }
 
     @Override

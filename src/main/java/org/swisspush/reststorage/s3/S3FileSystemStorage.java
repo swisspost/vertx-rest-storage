@@ -341,19 +341,17 @@ public class S3FileSystemStorage implements Storage {
 
     @Override
     public void list(String path, int limit, String filter, long cursor, Handler<PathListResource> handler) {
-        vertx.executeBlocking(promise -> {
+        vertx.<PathListResource>executeBlocking(() -> {
             PathListResource result = new PathListResource();
             result.paths = new java.util.ArrayList<>();
             Path fullDirPath = canonicalize(path, true);
             Path fullFilePath = canonicalize(path, false);
             if (Files.isRegularFile(fullFilePath, LinkOption.NOFOLLOW_LINKS)) {
-                promise.complete(result);
-                return;
+                return result;
             }
             if (!Files.isDirectory(fullDirPath, LinkOption.NOFOLLOW_LINKS)) {
                 result.exists = false;
-                promise.complete(result);
-                return;
+                return result;
             }
             final long offset = Math.max(cursor, 0L);
             try (Stream<Path> pathStream = Files.walk(fullDirPath)) {
@@ -373,13 +371,13 @@ public class S3FileSystemStorage implements Storage {
                     result.paths.addAll(matched.subList((int) offset, toIndex));
                 }
                 result.nextCursor = toIndex < matched.size() ? toIndex : 0;
-                promise.complete(result);
+                return result;
             } catch (IOException e) {
                 result.error = true;
                 result.errorMessage = e.getMessage();
-                promise.complete(result);
+                return result;
             }
-        }, event -> handler.handle((PathListResource) event.result()));
+        }).onComplete(event -> handler.handle(event.result()));
     }
 
     private String toStoragePath(Path path) {

@@ -7,8 +7,7 @@ import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.http.HttpServerResponse;
 import io.vertx.core.http.HttpVersion;
-import io.vertx.core.http.impl.HttpServerRequestInternal;
-import io.vertx.core.http.impl.headers.HeadersMultiMap;
+import io.vertx.core.internal.http.HttpServerRequestInternal;
 import io.vertx.core.net.HostAndPort;
 import io.vertx.ext.unit.Async;
 import io.vertx.ext.unit.TestContext;
@@ -70,8 +69,8 @@ public class RestStorageHandlerTest {
         when(request.pause()).thenReturn(request);
         when(request.resume()).thenReturn(request);
         when(request.response()).thenReturn(response);
-        when(request.headers()).thenReturn(new HeadersMultiMap());
-        when(response.headers()).thenReturn(new HeadersMultiMap());
+        when(request.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
+        when(response.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
     }
 
     @Test
@@ -85,7 +84,7 @@ public class RestStorageHandlerTest {
         restStorageHandler = new RestStorageHandler(vertx, log, storage, newRestStorageWastefulExceptionFactory(), config);
 
         // ARRANGE
-        when(request.headers()).thenReturn(new HeadersMultiMap());
+        when(request.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
 
         // ACT
         restStorageHandler.handle(request);
@@ -105,7 +104,7 @@ public class RestStorageHandlerTest {
         restStorageHandler = new RestStorageHandler(vertx, log, storage, newRestStorageWastefulExceptionFactory(), config);
 
         // ARRANGE
-        when(request.headers()).thenReturn(new HeadersMultiMap());
+        when(request.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
 
         // ACT
         restStorageHandler.handle(request);
@@ -128,7 +127,7 @@ public class RestStorageHandlerTest {
         restStorageHandler = new RestStorageHandler(vertx, log, storage, newRestStorageWastefulExceptionFactory(), config);
 
         // ARRANGE
-        when(request.headers()).thenReturn(new HeadersMultiMap());
+        when(request.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
 
         // ACT
         restStorageHandler.handle(request);
@@ -150,7 +149,7 @@ public class RestStorageHandlerTest {
 
         // ARRANGE
         when(request.method()).thenReturn(HttpMethod.GET);
-        when(request.headers()).thenReturn(new HeadersMultiMap().add("Authorization", "Basic Zm9vOmJhcg==")); // base64 of foo:bar
+        when(request.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap().add("Authorization", "Basic Zm9vOmJhcg==")); // base64 of foo:bar
 
         doAnswer(invocation -> {
             Handler<Resource> handler = (Handler<Resource>) invocation.getArguments()[4];
@@ -182,7 +181,7 @@ public class RestStorageHandlerTest {
 
         // ARRANGE
         when(request.method()).thenReturn(HttpMethod.GET);
-        when(request.headers()).thenReturn(new HeadersMultiMap().add("Authorization", "Basic Zm9vOndyb25n")); // base64 of foo:wrong
+        when(request.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap().add("Authorization", "Basic Zm9vOndyb25n")); // base64 of foo:wrong
 
         doAnswer(invocation -> {
             Handler<Resource> handler = (Handler<Resource>) invocation.getArguments()[4];
@@ -209,13 +208,13 @@ public class RestStorageHandlerTest {
         HttpServerRequest filterRequest = mock(HttpServerRequest.class);
         HttpServerResponse filterResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(filterRequest.params()).thenReturn(new HeadersMultiMap()
+        when(filterRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true")
                 .add("filter", "+"));
         when(filterRequest.path()).thenReturn("/data");
         when(filterRequest.response()).thenReturn(filterResponse);
-        when(filterResponse.headers()).thenReturn(new HeadersMultiMap());
+        when(filterResponse.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
         when(filterResponse.end(anyString())).thenReturn(Future.succeededFuture());
         when(routingContext.request()).thenReturn(filterRequest);
         when(routingContext.response()).thenReturn(filterResponse);
@@ -250,7 +249,7 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).thenReturn(new HeadersMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true")
                 .add("limit", "501"));
@@ -275,7 +274,7 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).thenReturn(new HeadersMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true")
                 .add("limit", "notANumber"));
@@ -300,7 +299,7 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).thenReturn(new HeadersMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true")
                 .add("limit", "0"));
@@ -325,13 +324,13 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).thenReturn(new HeadersMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true")
                 .add("limit", "50"));
         when(listRequest.path()).thenReturn("/data");
         when(listRequest.response()).thenReturn(listResponse);
-        when(listResponse.headers()).thenReturn(new HeadersMultiMap());
+                when(listResponse.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
         when(listResponse.end(anyString())).thenReturn(Future.succeededFuture());
         when(routingContext.request()).thenReturn(listRequest);
         when(routingContext.response()).thenReturn(listResponse);
@@ -359,12 +358,12 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).thenReturn(new HeadersMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true"));
         when(listRequest.path()).thenReturn("/data");
         when(listRequest.response()).thenReturn(listResponse);
-        when(listResponse.headers()).thenReturn(new HeadersMultiMap());
+                when(listResponse.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
         when(listResponse.end(anyString())).thenReturn(Future.succeededFuture());
         when(routingContext.request()).thenReturn(listRequest);
         when(routingContext.response()).thenReturn(listResponse);
@@ -392,7 +391,7 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).thenReturn(new HeadersMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true")
                 .add("cursor", "abc"));
@@ -417,7 +416,7 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).thenReturn(new HeadersMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true")
                 .add("cursor", "-1"));
@@ -442,13 +441,13 @@ public class RestStorageHandlerTest {
         HttpServerRequest listRequest = mock(HttpServerRequest.class);
         HttpServerResponse listResponse = mock(HttpServerResponse.class);
         RoutingContext routingContext = mock(RoutingContext.class);
-        when(listRequest.params()).thenReturn(new HeadersMultiMap()
+        when(listRequest.params()).thenReturn(MultiMap.caseInsensitiveMultiMap()
                 .add("storageExpand", "true")
                 .add("listOnly", "true")
                 .add("cursor", "17"));
         when(listRequest.path()).thenReturn("/data");
         when(listRequest.response()).thenReturn(listResponse);
-        when(listResponse.headers()).thenReturn(new HeadersMultiMap());
+                when(listResponse.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
         when(listResponse.end(anyString())).thenReturn(Future.succeededFuture());
         when(routingContext.request()).thenReturn(listRequest);
         when(routingContext.response()).thenReturn(listResponse);
@@ -474,7 +473,7 @@ public class RestStorageHandlerTest {
         restStorageHandler = new RestStorageHandler(vertx, log, storage, newRestStorageWastefulExceptionFactory(), config);
 
         // ARRANGE
-        when(request.headers()).thenReturn(new HeadersMultiMap().add(HttpRequestHeader.IMPORTANCE_LEVEL_HEADER.getName(), "not_a_number"));
+        when(request.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap().add(HttpRequestHeader.IMPORTANCE_LEVEL_HEADER.getName(), "not_a_number"));
 
         // ACT
         restStorageHandler.handle(request);
@@ -511,7 +510,7 @@ public class RestStorageHandlerTest {
         restStorageHandler = new RestStorageHandler(vertx, log, storage, newRestStorageWastefulExceptionFactory(), config);
 
         // ARRANGE
-        when(request.headers()).thenReturn(new HeadersMultiMap().add(HttpRequestHeader.IMPORTANCE_LEVEL_HEADER.getName(), "50"));
+        when(request.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap().add(HttpRequestHeader.IMPORTANCE_LEVEL_HEADER.getName(), "50"));
 
         // ACT
         restStorageHandler.handle(request);
@@ -529,7 +528,7 @@ public class RestStorageHandlerTest {
         restStorageHandler = new RestStorageHandler(vertx, log, storage, newRestStorageWastefulExceptionFactory(), config);
 
         // ARRANGE
-        when(request.headers()).thenReturn(new HeadersMultiMap().add(HttpRequestHeader.IMPORTANCE_LEVEL_HEADER.getName(), "50"));
+        when(request.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap().add(HttpRequestHeader.IMPORTANCE_LEVEL_HEADER.getName(), "50"));
         when(storage.getCurrentMemoryUsage()).thenReturn(Optional.empty());
 
         // ACT
@@ -546,7 +545,7 @@ public class RestStorageHandlerTest {
         restStorageHandler = new RestStorageHandler(vertx, log, storage, newRestStorageWastefulExceptionFactory(), config);
 
         // ARRANGE
-        when(request.headers()).thenReturn(new HeadersMultiMap().add(HttpRequestHeader.IMPORTANCE_LEVEL_HEADER.getName(), "50"));
+        when(request.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap().add(HttpRequestHeader.IMPORTANCE_LEVEL_HEADER.getName(), "50"));
         when(storage.getCurrentMemoryUsage()).thenReturn(Optional.of(75f));
 
         // ACT
@@ -615,7 +614,7 @@ public class RestStorageHandlerTest {
         final RoutingContext routingContext;
         {
             final String requestPath = "/dadadel/gugusel";
-            final MultiMap headers = new HeadersMultiMap();
+            final MultiMap headers = MultiMap.caseInsensitiveMultiMap();
             headers.set("Content-Length", "1000");
             final HttpServerResponse response = new FailFastVertxHttpServerResponse() {
                 @Override
@@ -732,8 +731,9 @@ public class RestStorageHandlerTest {
             final HttpServerResponse response = new FailFastVertxHttpServerResponse() {
                 private String statusMessage;
                 private boolean ended = false;
+                private final MultiMap headers = MultiMap.caseInsensitiveMultiMap();
+
                 private Integer statusCode = null;
-                private final MultiMap headers = new HeadersMultiMap();
 
                 @Override
                 public boolean ended() {
@@ -773,7 +773,7 @@ public class RestStorageHandlerTest {
                 }
             };
             request = new FailFastVertxHttpServerRequest() {
-                private final HeadersMultiMap headers = new HeadersMultiMap();
+                private final MultiMap headers = MultiMap.caseInsensitiveMultiMap();
 
                 @Override
                 public HttpVersion version() {

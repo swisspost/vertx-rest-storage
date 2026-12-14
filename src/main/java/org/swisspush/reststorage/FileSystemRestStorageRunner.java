@@ -15,7 +15,7 @@ import static org.slf4j.LoggerFactory.getLogger;
 public class FileSystemRestStorageRunner {
 
     public static void main(String[] args) {
-        Vertx.vertx().deployVerticle(new RestStorageMod(), FileSystemRestStorageRunner::onDeployDone);
+        Vertx.vertx().deployVerticle(new RestStorageMod()).onComplete(FileSystemRestStorageRunner::onDeployDone);
     }
 
     private static void onDeployDone(AsyncResult<String> ev) {

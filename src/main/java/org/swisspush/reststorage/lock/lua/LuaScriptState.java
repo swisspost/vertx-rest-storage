@@ -101,7 +101,7 @@ public class LuaScriptState {
                 return;
             }
             var redisAPI = ev.result();
-            redisAPI.script(Arrays.asList("exists", sha), existsEv -> {
+            redisAPI.script(Arrays.asList("exists", sha)).onComplete(existsEv -> {
                 if (existsEv.failed()) {
                     log.error("stacktrace", exceptionFactory.newException("Error checking whether lua script exists", existsEv.cause()));
                     return;
@@ -112,7 +112,7 @@ public class LuaScriptState {
                     redisCommand.exec(executionCounterIncr);
                 } else {
                     log.info("load lua script for script type: {} logutput: {}", luaScriptType, logoutput);
-                    redisAPI.script(Arrays.asList("load", script), loadEv -> {
+                    redisAPI.script(Arrays.asList("load", script)).onComplete(loadEv -> {
                         if (loadEv.failed()) {
                             log.error("stacktrace", exceptionFactory.newException(
                                 "redisAPI.script(['load', script) failed", loadEv.cause()));

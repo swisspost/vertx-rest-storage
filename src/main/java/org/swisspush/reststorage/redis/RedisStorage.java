@@ -249,7 +249,7 @@ public class RedisStorage implements Storage {
                 return;
             }
             var redisAPI = ev.result();
-            redisAPI.info(Collections.singletonList("memory"), memoryInfo -> {
+            redisAPI.info(Collections.singletonList("memory")).onComplete(memoryInfo -> {
                 if (memoryInfo.failed()) {
                     log.error("Unable to get memory information from redis storage {}", storageIdentifier,
                             exceptionFactory.newException("redisAPI.info([\"memory\"]) failed", memoryInfo.cause()));
@@ -430,7 +430,7 @@ public class RedisStorage implements Storage {
                 }
                 var redisAPI = ev.result();
                 // check first if the lua script already exists in the store
-                redisAPI.script(Arrays.asList("exists", sha), existsEv -> {
+                redisAPI.script(Arrays.asList("exists", sha)).onComplete(existsEv -> {
                     if (existsEv.failed()) {
                         throw exceptionFactory.newRuntimeException(
                             "redisAPI.script(['exists', '" + sha + "') failed", existsEv.cause());
@@ -442,7 +442,7 @@ public class RedisStorage implements Storage {
                         redisCommand.exec(executionCounterIncr);
                     } else {
                         log.info("load lua script for script type: {} in storage {} logoutput: {}", luaScriptType, storageIdentifier, logoutput);
-                        redisAPI.script(Arrays.asList("load", script), loadEv -> {
+                        redisAPI.script(Arrays.asList("load", script)).onComplete(loadEv -> {
                             if (loadEv.failed()) {
                                 log.error("Loading of lua script {} failed", luaScriptType,
                                     exceptionFactory.newException("redisAPI.script(['load', ...)", loadEv.cause()));
@@ -652,7 +652,7 @@ public class RedisStorage implements Storage {
                     return;
                 }
                 var redisAPI = ev.result();
-                redisAPI.evalsha(args, evalShaEv -> {
+                redisAPI.evalsha(args).onComplete(evalShaEv -> {
                     if (evalShaEv.succeeded()) {
                         Response values = evalShaEv.result();
                         log.trace("RedisStorage get result: {}", values);
@@ -768,7 +768,7 @@ public class RedisStorage implements Storage {
      */
     private void scanResourcePage(RedisAPI redisAPI, long cursor, String matchPattern, int limit, Handler<ScanPage> handler) {
         // NON Cluster safe: SCAN is node-local in Redis Cluster and this implementation scans only one RedisAPI connection.
-        redisAPI.scan(Arrays.asList(String.valueOf(cursor), "MATCH", matchPattern, "COUNT", String.valueOf(limit)), scanEv -> {
+        redisAPI.scan(Arrays.asList(String.valueOf(cursor), "MATCH", matchPattern, "COUNT", String.valueOf(limit))).onComplete(scanEv -> {
             if (scanEv.failed()) {
                 log.error("LIST scan request in storage {} failed with message", storageIdentifier,
                         exceptionFactory.newException("redisAPI.scan() failed", scanEv.cause()));
@@ -854,7 +854,7 @@ public class RedisStorage implements Storage {
     }
 
     private void handleEmptyPathList(RedisAPI redisAPI, String key, long nextCursor, Handler<PathListResource> handler) {
-        redisAPI.exists(Arrays.asList(redisResourcesPrefix + key, redisCollectionsPrefix + key), existsEv -> {
+        redisAPI.exists(Arrays.asList(redisResourcesPrefix + key, redisCollectionsPrefix + key)).onComplete(existsEv -> {
             PathListResource result = new PathListResource();
             result.paths = Collections.emptyList();
             result.nextCursor = nextCursor;
@@ -917,7 +917,7 @@ public class RedisStorage implements Storage {
                     return;
                 }
                 var redisAPI = redisEv.result();
-                redisAPI.evalsha(args, evalShaEv -> {
+                redisAPI.evalsha(args).onComplete(evalShaEv -> {
                     if( evalShaEv.failed() ){
                         Throwable ex = evalShaEv.cause();
                         String message = ex.getMessage();
@@ -1111,11 +1111,6 @@ public class RedisStorage implements Storage {
         }
 
         @Override
-        public void write(Buffer data, Handler<AsyncResult<Void>> handler) {
-            write(data).onComplete(handler);
-        }
-
-        @Override
         public Future<Void> end() {
             try {
                 bos.close();
@@ -1123,11 +1118,6 @@ public class RedisStorage implements Storage {
             } catch (IOException e) {
                 return Future.failedFuture(e.getMessage());
             }
-        }
-
-        @Override
-        public void end(Handler<AsyncResult<Void>> handler) {
-            end().onComplete(handler);
         }
     }
 
@@ -1252,7 +1242,7 @@ public class RedisStorage implements Storage {
                     return;
                 }
                 var redisAPI = redisEv.result();
-                redisAPI.evalsha(args, evalShaEv -> {
+                redisAPI.evalsha(args).onComplete(evalShaEv -> {
                     if (evalShaEv.succeeded()) {
                         String result = evalShaEv.result().toString();
                         log.trace("RedisStorage successful put in storage {}. Result: {}", storageIdentifier, result);
@@ -1348,7 +1338,7 @@ public class RedisStorage implements Storage {
                     return;
                 }
                 RedisAPI redisAPI = ev.result();
-                redisAPI.evalsha(args, shaEv -> {
+                redisAPI.evalsha(args).onComplete(shaEv -> {
                     if( shaEv.failed() ){
                         Throwable ex = shaEv.cause();
                         if (ex.getMessage().startsWith("NOSCRIPT")) {
@@ -1419,7 +1409,7 @@ public class RedisStorage implements Storage {
                 return;
             }
             var redisAPI = ev.result();
-            redisAPI.evalsha(args, event -> {
+            redisAPI.evalsha(args).onComplete(event -> {
                 if( event.failed() ){
                     Throwable ex = event.cause();
                     if (ex.getMessage().startsWith("NOSCRIPT")) {
@@ -1445,7 +1435,7 @@ public class RedisStorage implements Storage {
                     log.trace("RedisStorage cleanup resources call recursive next bulk");
                     cleanupRecursive(handler, cleaned, maxdel, bulkSize);
                 } else {
-                    redisAPI.zcount(expirableSet, "0", String.valueOf(System.currentTimeMillis()), longAsyncResult -> {
+                    redisAPI.zcount(expirableSet, "0", String.valueOf(System.currentTimeMillis())).onComplete(longAsyncResult -> {
                         if( longAsyncResult.failed() ){
                             Throwable ex = longAsyncResult.cause();
                             if( log.isInfoEnabled() ) log.info("stacktrace", ex);

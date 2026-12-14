@@ -1,6 +1,5 @@
 package org.swisspush.reststorage.s3;
 
-import io.vertx.core.AsyncResult;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.Promise;
@@ -32,21 +31,6 @@ public class FileWriteStream implements WriteStream<Buffer> {
     }
 
     @Override
-    public void write(Buffer buffer, Handler<AsyncResult<Void>> handler) {
-        try {
-            outputStream.write(buffer.getBytes());
-            outputStream.flush();
-            handler.handle(Future.succeededFuture());
-        } catch (IOException e) {
-            if (exceptionHandler != null) {
-                exceptionHandler.handle(e);
-            }
-            log.error("Error writing to stream", e);
-            handler.handle(Future.failedFuture(e));
-        }
-    }
-
-    @Override
     public Future<Void> write(Buffer buffer) {
         Promise<Void> promise = Promise.promise();
         try {
@@ -61,21 +45,6 @@ public class FileWriteStream implements WriteStream<Buffer> {
             promise.fail(e);
         }
         return promise.future();
-    }
-
-    @Override
-    public void end(Handler<AsyncResult<Void>> handler) {
-        try {
-            outputStream.flush();
-            outputStream.close();
-            handler.handle(Future.succeededFuture());
-        } catch (IOException e) {
-            if (exceptionHandler != null) {
-                exceptionHandler.handle(e);
-            }
-            log.error("Error when try to end stream", e);
-            handler.handle(Future.failedFuture(e));
-        }
     }
 
     @Override

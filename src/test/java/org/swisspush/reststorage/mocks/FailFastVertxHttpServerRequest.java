@@ -1,19 +1,20 @@
 package org.swisspush.reststorage.mocks;
 
+import io.netty.buffer.ByteBufAllocator;
 import io.netty.handler.codec.DecoderResult;
-import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.*;
-import io.vertx.core.http.impl.HttpServerRequestInternal;
+import io.vertx.core.internal.ContextInternal;
+import io.vertx.core.internal.http.HttpServerRequestInternal;
+import io.vertx.core.internal.http.QueryParamDecoder;
 import io.vertx.core.net.HostAndPort;
 import io.vertx.core.net.NetSocket;
 import io.vertx.core.net.SocketAddress;
 
 import javax.net.ssl.SSLSession;
-import javax.security.cert.X509Certificate;
 import java.util.Set;
 
 
@@ -108,11 +109,6 @@ public class FailFastVertxHttpServerRequest extends HttpServerRequestInternal {
     }
 
     @Override
-    public String host() {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
     public long bytesRead() {
         throw new UnsupportedOperationException(msg);
     }
@@ -174,11 +170,6 @@ public class FailFastVertxHttpServerRequest extends HttpServerRequestInternal {
 
     @Override
     public SSLSession sslSession() {
-        throw new UnsupportedOperationException(msg);
-    }
-
-    @Override
-    public X509Certificate[] peerCertificateChain() {
         throw new UnsupportedOperationException(msg);
     }
 
@@ -278,7 +269,17 @@ public class FailFastVertxHttpServerRequest extends HttpServerRequestInternal {
     }
 
     @Override
-    public Context context() {
+    public ContextInternal context() {
+        throw new UnsupportedOperationException(msg);
+    }
+
+    @Override
+    public ByteBufAllocator allocator() {
+        throw new UnsupportedOperationException(msg);
+    }
+
+    @Override
+    public QueryParamDecoder queryParamDecoder() {
         throw new UnsupportedOperationException(msg);
     }
 

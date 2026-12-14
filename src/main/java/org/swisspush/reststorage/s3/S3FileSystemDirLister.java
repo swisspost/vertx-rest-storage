@@ -1,7 +1,6 @@
 package org.swisspush.reststorage.s3;
 
 import io.vertx.core.Handler;
-import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,11 +40,12 @@ public class S3FileSystemDirLister {
         // Delegate work to worker thread from thread pool.
         log.trace("Delegate to worker pool");
         final long startTimeMillis = System.currentTimeMillis();
-        vertx.executeBlocking(promise -> {
+        vertx.<CollectionResource>executeBlocking(() -> {
             log.trace("Welcome on worker-thread.");
-            listDirBlocking(path, offset, count, (Promise<CollectionResource>) (Promise<?>) promise);
+            final CollectionResource result = listDirBlocking(path, offset, count);
             log.trace("worker-thread says bye.");
-        }, event -> {
+            return result;
+        }).onComplete(event -> {
             log.trace("Welcome back on eventloop-thread.");
             if (log.isDebugEnabled()) {
                 final long durationMillis = System.currentTimeMillis() - startTimeMillis;
@@ -68,7 +68,7 @@ public class S3FileSystemDirLister {
         log.trace("Work delegated.");
     }
 
-    private void listDirBlocking(Path path, int offset, int count, Promise<CollectionResource> promise) {
+    private CollectionResource listDirBlocking(Path path, int offset, int count) throws IOException {
         // Prepare our result.
         final CollectionResource collection = new CollectionResource() {{
             items = new ArrayList<>(128);
@@ -88,12 +88,9 @@ public class S3FileSystemDirLister {
                 resource.name = entryName;
                 collection.items.add(resource);
             });
-        } catch (IOException e) {
-            promise.fail(e);
-            return;
         }
         Collections.sort(collection.items);
         collection.paginate(offset, count);
-        promise.complete(collection);
+        return collection;
     }
 }

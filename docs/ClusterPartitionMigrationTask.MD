@@ -223,13 +223,17 @@ has no source expiry, the restore script removes that resource's entry from the 
 index in the same slot. Verification checks for unexpected entries in this index before completion.
 Cleanup preserves the writer's independent lock until its own expiry. If a document's hash is gone,
 cleanup removes the stale expiry entry even when a collection now occupies that path. Its children survive.
-Recursive deletion visits live children. While the partition still has an expiry index, its tag stays
-registered so cleanup can find expired children after a restart.
+Recursive deletion visits live children. Partition tags stay registered after deletion so cleanup
+can find expired children and a concurrent PUT cannot lose its registration. Root operations and
+cleanup check every registered tag, including those for currently empty partitions.
 
 `PartitionContext.forPath` takes plain encoded paths. It escapes literal braces and the escape marker before
 wrapping the first segment. For example, `/team/item` and `/{team}/item` map to different keys and expiry
 sets. `tagOfKey` reads stored cluster tags. A document at the bare source resources prefix
 represents `/` and stops migration because cluster storage uses the root for listing partitions.
+Dry run and migration preflight also reject encoded paths starting with `::` in any scanned key family
+or expiry entry. An empty first segment would leave an ancestor outside the partition's Redis slot.
+Removing it automatically could overwrite a separate document at the single-slash path.
 
 ## Dry run
 
@@ -310,7 +314,7 @@ flowchart TD
 With no source or migration state, [startup](../MIGRATION.md#startup-behavior) checks for overlaps with
 the plain default prefixes. It scans each primary for all plain key families, including standalone
 locks and delta history. Keys in custom namespaces normally need a valid tag in the partition registry.
-After a recursive delete, a nested lock can outlive the partition. Startup accepts that lock when the
+Older builds could remove a tag while a nested lock was still active. Startup accepts that lock when the
 layout registration matches and the tagged lock has an owner, a valid mode and an expiry.
 The scan also checks older completion records under other resource prefixes for conflicting layouts.
 The final state check runs even if scanning found data, so a concurrent copy can finish normally.

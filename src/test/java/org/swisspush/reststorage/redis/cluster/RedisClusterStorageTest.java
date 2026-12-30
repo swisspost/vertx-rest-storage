@@ -240,7 +240,15 @@ public class RedisClusterStorageTest {
     public void derivePartitionTagReturnsNullForEmptyOrRootPath() {
         assertNull(PartitionContext.derivePartitionTag(""));
         assertNull(PartitionContext.derivePartitionTag(":"));
-        assertNull(PartitionContext.derivePartitionTag("::"));
+    }
+
+    @Test
+    public void partitionContextRejectsEmptyLeadingSegmentsInsteadOfCollapsingKeys() {
+        for (String path : List.of("::", "::team:item", ":::team:item")) {
+            assertThrows(IllegalArgumentException.class, () -> PartitionContext.derivePartitionTag(path));
+            assertThrows(IllegalArgumentException.class, () -> PartitionContext.forPath(path, "exp"));
+        }
+        assertEquals(":{team}:item", PartitionContext.forPath(":team:item", "exp").getKey());
     }
 
     @Test
@@ -329,28 +337,26 @@ public class RedisClusterStorageTest {
         return s.chars().filter(ch -> ch == c).count();
     }
 
-    // ------------------------------------------------------------------
-    // registerPartitionTag()
-    // ------------------------------------------------------------------
-
     @Test
-    public void registerPartitionTagNoOpWhenTagIsNull() {
-        FakeRedisAPI api = new FakeRedisAPI(inv -> number(1));
+    public void ambiguousClusterPathsFailBeforeAnyRedisOperation() {
+        FakeRedisAPI api = new FakeRedisAPI(inv -> bulk("notFound"));
         RedisClusterStorage storage = newClusterStorage(api);
         int before = api.invocations.size();
-        storage.registerPartitionTag(api, null);
+        for (String path : List.of("//", "//team/item", "///team/item")) {
+            List<Resource> results = new ArrayList<>();
+            storage.get(path, null, 0, -1, results::add);
+            storage.put(path, null, false, -1, results::add);
+            storage.delete(path, "", org.swisspush.reststorage.util.LockMode.SILENT, 0, false, true, results::add);
+            storage.storageExpand(path, null, List.of("child"), results::add);
+            storage.list(path, 10, null, 0, results::add);
+            assertEquals(5, results.size());
+            for (Resource result : results) {
+                assertTrue(result.error);
+                assertTrue(result.errorMessage.contains("leading slashes"));
+            }
+            assertTrue(storage.getCurrentMemoryUsage(path).isEmpty());
+        }
         assertEquals(before, api.invocations.size());
-    }
-
-    @Test
-    public void registerPartitionTagSaddsTagIntoRegistry() {
-        FakeRedisAPI api = new FakeRedisAPI(inv -> number(1));
-        RedisClusterStorage storage = newClusterStorage(api);
-        storage.registerPartitionTag(api, "project");
-
-        List<Invocation> saddCalls = api.byCommand(Command.SADD);
-        assertEquals(1, saddCalls.size());
-        assertEquals(Arrays.asList("rest-storage:cluster:locks-partitions", "project"), saddCalls.get(0).args);
     }
 
     // ------------------------------------------------------------------
@@ -536,12 +542,7 @@ public class RedisClusterStorageTest {
     }
 
     @Test
-    public void deleteDirectlyOnPartitionTopLevelPathPrunesRegistryOnSuccess(TestContext context) {
-        // Unlike a root DELETE (deleteAllPartitions), a direct DELETE targeting exactly a partition's
-        // top-level path (e.g. "/project") never went through deletePartitionsSequentially, so it must
-        // prune the partition registry itself once the whole partition is confirmed deleted - otherwise
-        // the tag would stay registered forever, forcing every future root GET/DELETE/cleanup to keep
-        // iterating over a now-nonexistent partition.
+    public void topLevelDeleteKeepsThePartitionRegistered(TestContext context) {
         Async async = context.async();
         FakeRedisAPI api = new FakeRedisAPI(inv -> bulk("deleted"));
         RedisClusterStorage storage = newClusterStorage(api);
@@ -550,9 +551,8 @@ public class RedisClusterStorageTest {
             context.assertTrue(resource.exists);
             context.assertFalse(resource.error);
 
-            List<Invocation> sremCalls = api.byCommand(Command.SREM);
-            context.assertEquals(1, sremCalls.size());
-            context.assertEquals(Arrays.asList("rest-storage:cluster:locks-partitions", "project"), sremCalls.get(0).args);
+            context.assertTrue(api.byCommand(Command.SREM).isEmpty());
+            context.assertTrue(api.byCommand(Command.EXISTS).isEmpty());
             async.complete();
         });
     }
@@ -577,11 +577,6 @@ public class RedisClusterStorageTest {
 
     @Test
     public void deleteOnNestedPathWhoseLastSegmentEndsInClosingBraceDoesNotPruneRegistry(TestContext context) {
-        // Regression test: pruning must be decided structurally (PartitionContext#isTopLevel), not via
-        // a getKey().endsWith("}") string heuristic - otherwise an ordinary nested resource whose own
-        // last path segment happens to literally end in '}' (e.g. "/project/name}") would be
-        // mis-detected as "the whole 'project' partition was deleted", wrongly SREM-ing the still-live
-        // "project" tag out of the registry while the rest of its data remains present.
         Async async = context.async();
         FakeRedisAPI api = new FakeRedisAPI(inv -> bulk("deleted"));
         RedisClusterStorage storage = newClusterStorage(api);
@@ -596,12 +591,7 @@ public class RedisClusterStorageTest {
     }
 
     @Test
-    public void deleteDirectlyOnPartitionTopLevelPathPrunesRegistryOnNotFound(TestContext context) {
-        // Self-healing: if a direct DELETE targets exactly a partition's top-level path but the
-        // underlying data is already gone (e.g. previously emptied via a nested delete, which does not
-        // itself prune the registry - see deleteOnNestedPathDoesNotPruneRegistryEvenOnSuccess),
-        // the stale tag must still be pruned, mirroring deletePartitionsSequentially's same self-healing
-        // behavior for the root-scatter DELETE path.
+    public void topLevelDeleteKeepsThePartitionRegisteredOnNotFound(TestContext context) {
         Async async = context.async();
         FakeRedisAPI api = new FakeRedisAPI(inv -> bulk("notFound"));
         RedisClusterStorage storage = newClusterStorage(api);
@@ -610,64 +600,38 @@ public class RedisClusterStorageTest {
             context.assertFalse(resource.exists);
             context.assertFalse(resource.error);
 
-            List<Invocation> sremCalls = api.byCommand(Command.SREM);
-            context.assertEquals(1, sremCalls.size());
-            context.assertEquals(Arrays.asList("rest-storage:cluster:locks-partitions", "project"), sremCalls.get(0).args);
+            context.assertTrue(api.byCommand(Command.SREM).isEmpty());
+            context.assertTrue(api.byCommand(Command.EXISTS).isEmpty());
             async.complete();
         });
     }
 
     @Test
-    public void deleteDirectlyOnPartitionTopLevelPathDoesNotPruneRegistryWhenResourceReappearedConcurrently(
-            TestContext context) {
-        // Regression test for the registry SREM/SADD race: if a concurrent PUT to a sibling resource
-        // under the same tag lands (and its own SADD registers the tag) strictly between this DELETE's
-        // Lua script finishing and its registry-pruning step, the tag must NOT be pruned - otherwise the
-        // still-live data would become invisible to root GET/DELETE/cleanup until yet another PUT
-        // happens to re-register it. This is simulated by having the pre-SREM EXISTS re-check on the
-        // tagged resources key report the resource as (again) present.
+    public void delayedDeleteReplyCannotUnregisterAConcurrentPut(TestContext context) {
         Async async = context.async();
-        FakeRedisAPI api = new FakeRedisAPI(inv -> {
-            if (inv.command == Command.EXISTS) {
-                if ("rest-storage:cluster:resources:{project}".equals(inv.args.get(0))) {
-                    return number(1);
+        Promise<Response> deleteReply = Promise.promise();
+        FakeRedisAPI api = new FakeRedisAPI(inv -> inv.command == Command.EVALSHA ? bulk("OK") : number(0)) {
+            @Override
+            public Future<Response> send(Command command, String... args) {
+                if (command == Command.EVALSHA && ":{project}".equals(args[2])) {
+                    return deleteReply.future();
                 }
-                return number(0);
+                return super.send(command, args);
             }
-            return bulk("deleted");
-        });
+        };
         RedisClusterStorage storage = newClusterStorage(api);
-
-        storage.delete("/project", "", org.swisspush.reststorage.util.LockMode.SILENT, 0, false, true, resource -> {
-            context.assertTrue(resource.exists);
-            context.assertTrue(api.byCommand(Command.SREM).isEmpty(),
-                    "must not prune a tag whose data reappeared concurrently before the SREM was issued");
+        storage.delete("/project", "", org.swisspush.reststorage.util.LockMode.SILENT, 0, false, true, result -> {
+            context.assertTrue(result.exists);
+            context.assertFalse(result.error);
+            context.assertEquals(1, api.byCommand(Command.SADD).size());
+            context.assertTrue(api.byCommand(Command.SREM).isEmpty());
             async.complete();
         });
-    }
-
-    @Test
-    public void deleteDirectlyOnPartitionTopLevelPathDoesNotPruneRegistryWhenCollectionReappearedConcurrently(
-            TestContext context) {
-        // Same race as above, but the sibling resource that concurrently reappeared under the tag is a
-        // collection rather than a top-level document.
-        Async async = context.async();
-        FakeRedisAPI api = new FakeRedisAPI(inv -> {
-            if (inv.command == Command.EXISTS) {
-                if (inv.args.contains("rest-storage:cluster:collections:{project}")) {
-                    return number(1);
-                }
-                return number(0);
-            }
-            return bulk("deleted");
-        });
-        RedisClusterStorage storage = newClusterStorage(api);
-
-        storage.delete("/project", "", org.swisspush.reststorage.util.LockMode.SILENT, 0, false, true, resource -> {
-            context.assertTrue(resource.exists);
-            context.assertTrue(api.byCommand(Command.SREM).isEmpty(),
-                    "must not prune a tag whose data reappeared concurrently before the SREM was issued");
-            async.complete();
+        // Redis already applied the delete. Let the new PUT finish before delivering the delete reply.
+        storage.put("/project/new", null, false, -1, resource -> {
+            DocumentResource doc = (DocumentResource) resource;
+            doc.endHandler = event -> deleteReply.complete(bulk("deleted"));
+            doc.closeHandler.handle(null);
         });
     }
 
@@ -722,8 +686,7 @@ public class RedisClusterStorageTest {
                 context.assertEquals(":{project}:server:test", evalshaCalls.get(0).args.get(2));
 
                 List<Invocation> saddCalls = api.byCommand(Command.SADD);
-                // registered before writing, and again once written (see pruneRegistryTagIfEmpty)
-                context.assertEquals(2, saddCalls.size());
+                context.assertEquals(1, saddCalls.size());
                 context.assertEquals(Arrays.asList("rest-storage:cluster:locks-partitions", "project"), saddCalls.get(0).args);
                 context.assertTrue(api.invocations.indexOf(saddCalls.get(0)) < api.invocations.indexOf(evalshaCalls.get(0)));
                 async.complete();
@@ -1143,49 +1106,7 @@ public class RedisClusterStorageTest {
     }
 
     @Test
-    public void deleteKeepsThePartitionForCleanupWhenOnlyTheExpiryIndexRemains(TestContext context) {
-        Async async = context.async();
-        FakeRedisAPI api = new FakeRedisAPI(inv -> {
-            if (inv.command == Command.EXISTS) {
-                return number(inv.args.contains("rest-storage:cluster:expirable:{project}") ? 1 : 0);
-            }
-            return bulk("deleted");
-        });
-        RedisClusterStorage storage = newClusterStorage(api);
-        storage.delete("/project", "", org.swisspush.reststorage.util.LockMode.SILENT, 0, false, true, resource -> {
-            context.assertTrue(resource.exists);
-            context.assertTrue(api.byCommand(Command.SREM).isEmpty());
-            async.complete();
-        });
-    }
-
-    @Test
-    public void pruneRegistersTagAgainWhenDataAppearsWhilePruning(TestContext context) {
-        // A concurrent PUT may write (and register) between the first EXISTS and the SREM.
-        Async async = context.async();
-        boolean[] removed = {false};
-        FakeRedisAPI api = new FakeRedisAPI(inv -> {
-            if (inv.command == Command.SREM) {
-                removed[0] = true;
-            }
-            if (inv.command == Command.EXISTS) {
-                return number(removed[0] && inv.args.contains("rest-storage:cluster:resources:{project}") ? 1 : 0);
-            }
-            return bulk("deleted");
-        });
-        RedisClusterStorage storage = newClusterStorage(api);
-
-        storage.delete("/project", "", org.swisspush.reststorage.util.LockMode.SILENT, 0, false, true, resource -> {
-            context.assertEquals(1, api.byCommand(Command.SREM).size());
-            List<Invocation> saddCalls = api.byCommand(Command.SADD);
-            context.assertEquals(1, saddCalls.size());
-            context.assertEquals(Arrays.asList("rest-storage:cluster:locks-partitions", "project"), saddCalls.get(0).args);
-            async.complete();
-        });
-    }
-
-    @Test
-    public void deleteRootScattersAcrossRegisteredPartitionsAndPrunesRegistry(TestContext context) {
+    public void deleteRootScattersAcrossRegisteredPartitionsAndKeepsTags(TestContext context) {
         Async async = context.async();
         FakeRedisAPI api = new FakeRedisAPI(inv -> {
             if (inv.command == Command.SMEMBERS) {
@@ -1210,47 +1131,23 @@ public class RedisClusterStorageTest {
                         ":{project}".equals(invocation.args.get(2)) || ":{invoices}".equals(invocation.args.get(2)));
             }
 
-            List<Invocation> sremCalls = api.byCommand(Command.SREM);
-            context.assertEquals(2, sremCalls.size());
-            for (Invocation invocation : sremCalls) {
-                context.assertEquals("rest-storage:cluster:locks-partitions", invocation.args.get(0));
-            }
+            context.assertTrue(api.byCommand(Command.SREM).isEmpty());
+            context.assertTrue(api.byCommand(Command.EXISTS).isEmpty());
             async.complete();
         });
     }
 
     @Test
-    public void deleteRootDoesNotPruneATagWhoseDataReappearedConcurrentlyDuringTheScatterDelete(TestContext context) {
-        // Same registry SREM/SADD race as deleteDirectlyOnPartitionTopLevelPathDoesNotPruneRegistryWhenResourceReappearedConcurrently,
-        // but exercised via the root-scatter DELETE path (deletePartitionsSequentially) instead of a
-        // direct top-level DELETE: "invoices" must still be pruned normally, while "project" - whose
-        // tagged resources key the pre-SREM EXISTS re-check reports as (again) present, simulating a
-        // concurrent sibling PUT's SADD landing in between - must be left registered.
+    public void deleteRootReturnsNotFoundWhenAllRegisteredPartitionsAreEmpty(TestContext context) {
         Async async = context.async();
-        FakeRedisAPI api = new FakeRedisAPI(inv -> {
-            if (inv.command == Command.SMEMBERS) {
-                return multiResponse(bulk("project"), bulk("invoices"));
-            }
-            if (inv.command == Command.EVALSHA) {
-                return bulk("deleted");
-            }
-            if (inv.command == Command.EXISTS) {
-                if ("rest-storage:cluster:resources:{project}".equals(inv.args.get(0))) {
-                    return number(1);
-                }
-                return number(0);
-            }
-            return bulk("");
-        });
+        FakeRedisAPI api = new FakeRedisAPI(inv -> inv.command == Command.SMEMBERS
+                ? multiResponse(bulk("project"), bulk("invoices")) : bulk("notFound"));
         RedisClusterStorage storage = newClusterStorage(api);
-
         storage.delete("/", "", org.swisspush.reststorage.util.LockMode.SILENT, 0, false, true, resource -> {
-            context.assertTrue(resource.exists);
+            context.assertFalse(resource.exists);
             context.assertFalse(resource.error);
-
-            List<Invocation> sremCalls = api.byCommand(Command.SREM);
-            context.assertEquals(1, sremCalls.size());
-            context.assertEquals(Arrays.asList("rest-storage:cluster:locks-partitions", "invoices"), sremCalls.get(0).args);
+            context.assertEquals(2, api.byCommand(Command.EVALSHA).size());
+            context.assertTrue(api.byCommand(Command.SREM).isEmpty());
             async.complete();
         });
     }
@@ -1306,10 +1203,7 @@ public class RedisClusterStorageTest {
     }
 
     @Test
-    public void deleteRootStopsAtFirstSilentlyLockedPartitionInsteadOfPruningItsRegistryEntry(TestContext context) {
-        // "project" is scanned before "invoices" and is silently lock-protected (nothing actually
-        // deleted); this must be treated the same as "notEmpty"/rejected - halt immediately, and must
-        // NOT prune "project"'s still-fully-intact registry entry, nor continue on to "invoices".
+    public void deleteRootStopsAtFirstSilentlyLockedPartition(TestContext context) {
         Async async = context.async();
         FakeRedisAPI api = new FakeRedisAPI(inv -> {
             if (inv.command == Command.SMEMBERS) {

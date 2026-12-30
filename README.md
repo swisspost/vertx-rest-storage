@@ -550,6 +550,10 @@ making `get`, `put` and `del` cluster-safe for non-root paths **without any chan
 the dedicated `put-cluster.lua`/`del-cluster.lua` variants and the special handling of the root path). Different
 top-level path segments can land on different slots and nodes. Multiple tags can share a slot.
 
+Cluster requests with repeated leading slashes after the configured prefix return HTTP 400.
+Use `/team/item`. A path such as `///team/item` can represent a distinct key in plain Redis.
+Migration stops if it finds an empty first segment, so the two documents cannot be merged by accident.
+
 For [cleanup](#redis-cleanup), `RedisClusterStorage` uses `cleanup-cluster.lua` and declares the
 partition's hash-tagged expiry index as a key for routing. `RedisStorage` uses `cleanup.lua`
 with the global expiry index.
@@ -564,7 +568,10 @@ The root path (`/`) has no top-level segment. `RedisClusterStorage` treats it as
   A failed partition lookup returns HTTP 500 so a partial listing cannot appear complete.
 * A root `DELETE` processes partitions independently and stops at the first rejection.
   With `confirmCollectionDelete` enabled, a non-empty root requires `recursive=true` before any deletion.
-  A partition stays registered while its top-level document, collection, lock or expiry index exists.
+* Partition tags stay registered after deletion. This keeps a concurrent PUT visible to root requests
+  and cleanup even if the deleting instance stops. Empty partitions do not appear in listings.
+  Root operations and cleanup still check them, so their cost grows with the number of distinct
+  top-level names used over time.
 * Root `storageExpand` requests return HTTP 409, including requests with `listOnly=true`.
 * `storageExpand` with `listOnly=true` below the root runs one `SCAN` per page in a Lua script.
   The tagged path routes the script and subsequent cursor requests to the partition's primary.

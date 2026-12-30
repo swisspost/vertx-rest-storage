@@ -1176,7 +1176,9 @@ public class ClusterPartitionMigrationTask implements Task {
                     page.add(item);
                 }
             }
-            Future<Void> pageFuture = page.isEmpty() ? Future.succeededFuture() : pageHandler.apply(page);
+            // A malformed path can fail validation synchronously, including in the expiry index.
+            Future<Void> pageFuture = page.isEmpty() ? Future.succeededFuture()
+                    : Future.succeededFuture(page).compose(pageHandler);
             pageFuture.onComplete(pageResult -> {
                 if (pageResult.failed()) {
                     promise.fail(pageResult.cause());

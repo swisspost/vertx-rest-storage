@@ -33,9 +33,9 @@ import java.util.function.Consumer;
  * <p>Extends the original {@link RedisStorage} and only changes the key layout: the first path segment of
  * every resource path is wrapped in a Redis Cluster hash tag (see {@link PartitionContext#forPath(String, String)}),
  * so all keys touched by a single Lua script (resource, collections, locks and the partition's own expirable
- * set) hash to the same slot, and the cluster variants of the put/delete/cleanup Lua scripts are used. Every
- * partition tag in use is tracked in a partition registry (see {@link #partitionRegistryKey(String)}),
- * which root operations (GET/DELETE on {@code /}) and the periodic cleanup iterate over.</p>
+ * set) hash to the same slot, and the cluster variants of the put/delete/cleanup Lua scripts are used.
+ * Root operations and cleanup iterate an append-only partition registry. Its key and the partition
+ * data can be in different slots, so a delete cannot atomically check for new writes and remove a tag.</p>
  *
  * <p>Data written by {@link RedisStorage} (the original, untagged key layout) is converted to this layout on
  * startup by {@link org.swisspush.reststorage.migration.tasks.ClusterPartitionMigrationTask}.</p>
@@ -43,6 +43,7 @@ import java.util.function.Consumer;
 public class RedisClusterStorage extends RedisStorage {
 
     private static final String REDIS_PROVIDER_FAIL_MSG = "redisProvider.redis() failed";
+    private static final String AMBIGUOUS_PATH = "Repeated leading slashes are not supported in cluster paths";
 
     private final Logger log = LoggerFactory.getLogger(RedisClusterStorage.class);
 
@@ -54,7 +55,6 @@ public class RedisClusterStorage extends RedisStorage {
     private final String redisCollectionsPrefix;
     private final String expirableSet;
     private final String partitionRegistryKey;
-    private final String lockPrefix;
     private String lastCleanupStart;
     private volatile ClusterMemoryUsage memory = ClusterMemoryUsage.EMPTY;
     private Future<Optional<Float>> memorySample;
@@ -74,12 +74,14 @@ public class RedisClusterStorage extends RedisStorage {
         this.redisCollectionsPrefix = config.getCollectionsPrefix();
         this.expirableSet = config.getExpirablePrefix();
         this.partitionRegistryKey = partitionRegistryKey(config.getLockPrefix());
-        this.lockPrefix = config.getLockPrefix();
         startMemoryMonitoring(config);
     }
 
     @Override
     public Optional<Float> getCurrentMemoryUsage(String path) {
+        if (path.startsWith("//")) {
+            return Optional.empty();
+        }
         PartitionContext partition = partitionContextFor(path);
         // Root PUT has no destination primary. Let the normal unsupported-root check handle it.
         return partition.getTag() == null ? Optional.empty() : memory.forKey(redisResourcesPrefix + partition.getKey());
@@ -148,16 +150,6 @@ public class RedisClusterStorage extends RedisStorage {
     }
 
     /**
-     * Registers the partition of every stored resource again once it is written, see
-     * {@link #pruneRegistryTagIfEmpty(RedisAPI, String)}. The registration required for the PUT happens before
-     * (see {@link #put}).
-     */
-    @Override
-    protected void afterPut(RedisAPI redisAPI, String key) {
-        registerPartitionTag(redisAPI, PartitionContext.tagOfKey(key));
-    }
-
-    /**
      * A failing {@code del-cluster.lua} evalsha is reported as error, instead of falling through to a
      * successful deletion like the original key layout does.
      */
@@ -167,8 +159,7 @@ public class RedisClusterStorage extends RedisStorage {
     }
 
     /**
-     * Marks the DELETE result so root/partition DELETE can tell it apart from an actual deletion (and must not
-     * prune the partition registry); still a successful result like with the original key layout.
+     * A root DELETE must stop when a partition is silently locked, even though the response is successful.
      */
     @Override
     protected Resource silentlyLockedDeleteResult() {
@@ -202,6 +193,15 @@ public class RedisClusterStorage extends RedisStorage {
         return PartitionContext.forPath(super.encodePath(path), expirableSet);
     }
 
+    // Storage can also be called directly, without the HTTP path checks.
+    private boolean rejectAmbiguousPath(String path, Handler<Resource> handler) {
+        if (!path.startsWith("//")) {
+            return false;
+        }
+        error(handler, AMBIGUOUS_PATH);
+        return true;
+    }
+
     /** Root DELETE calls the ordinary path encoder again, so pass it the original partition name. */
     private static String partitionPath(String tag) {
         return "/" + PartitionContext.unescapeBraces(tag);
@@ -209,6 +209,9 @@ public class RedisClusterStorage extends RedisStorage {
 
     @Override
     public void get(String path, String etag, int offset, int limit, final Handler<Resource> handler) {
+        if (rejectAmbiguousPath(path, handler)) {
+            return;
+        }
         if (partitionContextFor(path).getTag() == null) {
             // Root ("/") has no partition tag to route a single tagged GET by (see
             // PartitionContext#forPath); scatter the listing across every known partition instead.
@@ -220,6 +223,9 @@ public class RedisClusterStorage extends RedisStorage {
 
     @Override
     public void storageExpand(String path, String etag, List<String> subResources, Handler<Resource> handler) {
+        if (rejectAmbiguousPath(path, handler)) {
+            return;
+        }
         if (partitionContextFor(path).getTag() == null) {
             // Root has no single tag to route this by (see PartitionContext#forPath), and unlike GET/DELETE
             // (which scatter across every registered partition), storageExpand would need to group
@@ -235,11 +241,12 @@ public class RedisClusterStorage extends RedisStorage {
     /** Lists the resources below a path within its partition. */
     @Override
     public void list(String path, int limit, String filter, long cursor, Handler<PathListResource> handler) {
-        if (partitionContextFor(path).getTag() == null) {
+        boolean ambiguous = path.startsWith("//");
+        if (ambiguous || partitionContextFor(path).getTag() == null) {
             // Same as storageExpand: root spans all partitions, which a single SCAN cursor cannot cover.
             PathListResource r = new PathListResource();
             r.error = true;
-            r.errorMessage = "listOnly at root is not supported with storageType rediscluster";
+            r.errorMessage = ambiguous ? AMBIGUOUS_PATH : "listOnly at root is not supported with storageType rediscluster";
             r.paths = Collections.emptyList();
             handler.handle(r);
             return;
@@ -258,7 +265,11 @@ public class RedisClusterStorage extends RedisStorage {
     @Override
     public void put(String path, String etag, boolean merge, long expire, String lockOwner, LockMode lockMode,
                     long lockExpire, boolean storeCompressed, Handler<Resource> handler) {
-        if (partitionContextFor(path).getTag() == null) {
+        if (rejectAmbiguousPath(path, handler)) {
+            return;
+        }
+        String tag = partitionContextFor(path).getTag();
+        if (tag == null) {
             // Root has no partition tag to route a PUT by (see PartitionContext#forPath). Unlike GET/DELETE,
             // there's no meaningful scatter/gather for a single-resource PUT, and silently writing to the
             // never-populated untagged root key would create an orphan invisible to root GET/DELETE. Fail
@@ -266,9 +277,7 @@ public class RedisClusterStorage extends RedisStorage {
             error(handler, "PUT at root is not supported with storageType rediscluster");
             return;
         }
-        // Register the partition before writing: a resource of an unregistered partition would be invisible to
-        // root GET/DELETE and the cleanup.
-        String tag = partitionContextFor(path).getTag();
+        // A successful write must already be discoverable, even if the process stops immediately afterward.
         redisProvider.redis()
                 .compose(redisAPI -> redisAPI.sadd(Arrays.asList(partitionRegistryKey, tag)))
                 .onComplete(registered -> {
@@ -285,39 +294,16 @@ public class RedisClusterStorage extends RedisStorage {
     @Override
     public void delete(String path, String lockOwner, LockMode lockMode, long lockExpire, boolean confirmCollectionDelete,
                        boolean deleteRecursive, final Handler<Resource> handler) {
-        PartitionContext partition = partitionContextFor(path);
-        if (partition.getTag() == null) {
+        if (rejectAmbiguousPath(path, handler)) {
+            return;
+        }
+        if (partitionContextFor(path).getTag() == null) {
             // Root ("/") has no partition tag to route a single tagged DELETE by (see
             // PartitionContext#forPath); scatter the recursive delete across every known partition instead.
             deleteAllPartitions(lockOwner, lockMode, lockExpire, confirmCollectionDelete, deleteRecursive, handler);
             return;
         }
-        Handler<Resource> deleteHandler = handler;
-        if (partition.isTopLevel()) {
-            // This DELETE targets exactly a partition's top-level segment (no further path suffix on the
-            // tagged key) - unlike a root DELETE (deleteAllPartitions/deletePartitionsSequentially), a
-            // direct DELETE like this one never otherwise prunes the partition registry, so a fully
-            // deleted partition's tag would stay registered forever, forcing every future root
-            // GET/DELETE/cleanup to keep iterating over it needlessly. Pruning also happens on a
-            // "notFound" outcome (not just "existed and got deleted"), so an already-empty partition
-            // (e.g. emptied earlier via a nested delete, see the accepted registry-pruning limitation
-            // on nested deletes) self-heals out of the registry the next time its top level is targeted
-            // directly - mirroring deletePartitionsSequentially's same self-healing behavior. A
-            // "locked" outcome (LockMode.SILENT lock held by a different owner, so nothing was actually
-            // deleted) must NOT prune the registry either - the partition's data is still fully intact.
-            String tag = partition.getTag();
-            deleteHandler = result -> {
-                if (!result.error && !result.rejected && !isSilentlyLocked(result)) {
-                    redisProvider.redis().onComplete(regEv -> {
-                        if (regEv.succeeded()) {
-                            pruneRegistryTagIfEmpty(regEv.result(), tag);
-                        }
-                    });
-                }
-                handler.handle(result);
-            };
-        }
-        super.delete(path, lockOwner, lockMode, lockExpire, confirmCollectionDelete, deleteRecursive, deleteHandler);
+        super.delete(path, lockOwner, lockMode, lockExpire, confirmCollectionDelete, deleteRecursive, handler);
     }
 
     /**
@@ -326,8 +312,6 @@ public class RedisClusterStorage extends RedisStorage {
      * this scatters the deletion across every partition tag ever registered in {@link #partitionRegistryKey}
      * (the same registry the cleanup uses) and gathers the results into a single outcome,
      * mirroring a plain (non-partitioned) DELETE's return semantics.
-     * Partitions whose data is fully deleted (or was already gone) are pruned from the registry as they
-     * are processed.
      */
     private void deleteAllPartitions(final String lockOwner, final LockMode lockMode, final long lockExpire,
                                      final boolean confirmCollectionDelete, final boolean deleteRecursive,
@@ -367,7 +351,7 @@ public class RedisClusterStorage extends RedisStorage {
                     });
                     return;
                 }
-                deletePartitionsSequentially(redisAPI, tags, 0, lockOwner, lockMode, lockExpire,
+                deletePartitionsSequentially(tags, 0, lockOwner, lockMode, lockExpire,
                         confirmCollectionDelete, deleteRecursive, false, handler);
             });
         });
@@ -389,7 +373,7 @@ public class RedisClusterStorage extends RedisStorage {
      * (still unavoidable) partial-deletion window limited to exactly the partitions already processed
      * strictly before the one that was rejected.</p>
      */
-    private void deletePartitionsSequentially(final RedisAPI redisAPI, final List<String> tags, final int index,
+    private void deletePartitionsSequentially(final List<String> tags, final int index,
                                               final String lockOwner, final LockMode lockMode, final long lockExpire,
                                               final boolean confirmCollectionDelete, final boolean deleteRecursive,
                                               final boolean anyDeleted,
@@ -403,29 +387,14 @@ public class RedisClusterStorage extends RedisStorage {
             return;
         }
         String tag = tags.get(index);
-        // super.delete: this method prunes the registry itself
         super.delete(partitionPath(tag), lockOwner, lockMode, lockExpire, confirmCollectionDelete, deleteRecursive,
                 result -> {
-                    boolean interesting = result.rejected || result.error || isSilentlyLocked(result);
-                    if (interesting) {
-                        // Stop here rather than processing further tags - see the Javadoc above on why
-                        // continuing would make the blast radius of this rejection unbounded. A
-                        // "locked" outcome (LockMode.SILENT lock held by a different owner - nothing was
-                        // actually deleted) must be treated the same way: this partition's data is still
-                        // fully intact and its tag must NOT be pruned from the registry.
+                    if (result.rejected || result.error || isSilentlyLocked(result)) {
                         handler.handle(result);
                         return;
                     }
-                    boolean nextAnyDeleted = anyDeleted;
-                    if (result.exists) {
-                        // "deleted" (as opposed to "notFound", which leaves result.exists == false)
-                        nextAnyDeleted = true;
-                    }
-                    // Nothing (interesting) left for this tag: prune it from the registry so future
-                    // root listings/deletes/cleanups stop iterating over it.
-                    pruneRegistryTagIfEmpty(redisAPI, tag);
-                    deletePartitionsSequentially(redisAPI, tags, index + 1, lockOwner, lockMode, lockExpire,
-                            confirmCollectionDelete, deleteRecursive, nextAnyDeleted, handler);
+                    deletePartitionsSequentially(tags, index + 1, lockOwner, lockMode, lockExpire,
+                            confirmCollectionDelete, deleteRecursive, anyDeleted || result.exists, handler);
                 });
     }
 
@@ -545,72 +514,8 @@ public class RedisClusterStorage extends RedisStorage {
         return score != null && Double.parseDouble(score.toString()) < Double.parseDouble(now);
     }
 
-    private boolean isExists(Response exists) {
-        if (exists == null) {
-            return false;
-        }
-        try {
-            Long count = exists.toLong();
-            return count != null && count > 0;
-        } catch (NumberFormatException e) {
-            return false;
-        }
-    }
-
     /**
-     * Registers the partition tag (fire-and-forget) so that periodic cleanup can discover and process
-     * it later. Failures are logged but never fail the request that triggered the registration.
-     */
-    void registerPartitionTag(RedisAPI redisAPI, String tag) {
-        if (tag == null) {
-            return;
-        }
-        redisAPI.sadd(Arrays.asList(partitionRegistryKey, tag)).onComplete(ar -> {
-            if (ar.failed()) {
-                log.warn("Could not register partition tag '{}' in storage {}", tag, storageIdentifier, ar.cause());
-            }
-        });
-    }
-
-    /**
-     * Prunes {@code tag} from the (untagged, global) partition registry, but only after re-confirming
-     * a same-slot EXISTS that no root document, collection, top-level lock or expiry index is left.
-     * {@code registerPartitionTag} and this prune both act on the same
-     * un-tagged registry key, so - unlike the tagged resource/collection keys they track - the two can
-     * never be combined into a single cross-slot-safe Lua CAS. A concurrent PUT registers its tag after
-     * writing (see {@link #afterPut}), so if its SADD lands before this SREM, its data was written before
-     * the EXISTS re-check following the SREM, which then registers the tag again.
-     */
-    private void pruneRegistryTagIfEmpty(RedisAPI redisAPI, String tag) {
-        partitionHasData(redisAPI, tag).onComplete(before -> {
-            if (before.failed() || before.result()) {
-                return;
-            }
-            redisAPI.srem(Arrays.asList(partitionRegistryKey, tag)).onComplete(sremEv -> {
-                if (sremEv.failed()) {
-                    log.warn("Could not remove partition tag '{}' from registry in storage {}",
-                            tag, storageIdentifier, sremEv.cause());
-                    return;
-                }
-                partitionHasData(redisAPI, tag).onComplete(after -> {
-                    if (after.failed() || after.result()) {
-                        registerPartitionTag(redisAPI, tag);
-                    }
-                });
-            });
-        });
-    }
-
-    private Future<Boolean> partitionHasData(RedisAPI redisAPI, String tag) {
-        String taggedKey = ":{" + tag + "}";
-        // A recursive DELETE visits only live children. Cleanup still needs the partition to
-        // find expired children even when the top-level collection has already been deleted.
-        return redisAPI.exists(List.of(redisResourcesPrefix + taggedKey, redisCollectionsPrefix + taggedKey,
-                lockPrefix + taggedKey, expirableSetFor(taggedKey))).map(this::isExists);
-    }
-
-    /**
-     * Runs the cleanup once per known partition tag (registered via {@link #registerPartitionTag}),
+     * Runs the cleanup once per known partition tag (registered before writing),
      * since a partitioned {@code expirableSet} only tracks resources belonging to one partition/slot.
      * Results are aggregated into a single {@link DocumentResource} once every partition has been processed.
      *

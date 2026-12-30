@@ -21,6 +21,10 @@ import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisCluster;
 
 import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -165,6 +169,57 @@ public class ClusterDataMigrationTest extends RedisClusterTestBase {
         assertDocuments(documents);
     }
 
+    // Preserve every slash on the wire, including on requests that would otherwise resolve to root.
+    private HttpResponse<String> rawRequest(String method, String path, String body) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + httpPort + path))
+                .version(HttpClient.Version.HTTP_1_1).method(method, HttpRequest.BodyPublishers.ofString(body)).build();
+        return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    public void clusterRejectsRepeatedLeadingSlashesBeforeRoutingOrCleaningThePath() throws Exception {
+        start(clusterConfig().clusterMigrationSource(null));
+        api().body("original").put("/team/item").then().statusCode(200);
+        assertEquals(400, rawRequest("PUT", "///team/item", "replacement").statusCode());
+        assertEquals(400, rawRequest("GET", "//team/item", "").statusCode());
+        assertEquals(400, rawRequest("POST", "///team?storageExpand=true", "[]").statusCode());
+        assertEquals(400, rawRequest("DELETE", "///?recursive=true", "").statusCode());
+        assertEquals("original", api().get("/team/item").then().statusCode(200).extract().asString());
+        assertFalse(target.exists("rest-storage:cluster:resources::{team}:item"));
+    }
+
+    @Test
+    public void migrationRejectsAmbiguousKeysAndNormalModeCanStillReadBothDocuments() throws Exception {
+        api().body("canonical").put("/team/item").then().statusCode(200);
+        assertEquals(200, rawRequest("PUT", "///team/item", "distinct").statusCode());
+        assertTrue(source.exists("rest-storage:resources::team:item"));
+        assertAmbiguousMigrationBlocked();
+        startStandalone();
+        assertEquals("canonical", api().get("/team/item").then().statusCode(200).extract().asString());
+        assertEquals("distinct", rawRequest("GET", "///team/item", "").body());
+    }
+
+    @Test
+    public void migrationRejectsAnAmbiguousExpiryEvenWhenItsDocumentIsGone() throws Exception {
+        source.zadd("rest-storage:expirable", 1, "rest-storage:resources::team:item");
+        assertAmbiguousMigrationBlocked();
+    }
+
+    private void assertAmbiguousMigrationBlocked() throws Exception {
+        Map<String, String> before = snapshot(source);
+        for (boolean preview : List.of(true, false)) {
+            ExecutionException failure = assertThrows(ExecutionException.class, () ->
+                    start(clusterConfig().clusterMigrationDryRun(preview)));
+            assertTrue(failure.toString(), failure.getCause().getMessage().contains("Repeated leading separators"));
+            assertEquals(before, snapshot(source));
+            for (int port : ports) {
+                try (Jedis primary = new Jedis("127.0.0.1", port)) {
+                    assertEquals("No target keys expected on " + port, 0L, primary.dbSize().longValue());
+                }
+            }
+        }
+    }
+
     @Test
     public void closingBraceInTargetLockPrefixFailsBeforePreviewOrCopyWritesAnything() throws Exception {
         source.hset("rest-storage:resources:team:item", "resource", "original");
@@ -289,6 +344,24 @@ public class ClusterDataMigrationTest extends RedisClusterTestBase {
     }
 
     @Test
+    public void emptyPartitionsStayRegisteredButInvisibleUntilTheNextWrite() throws Exception {
+        ModuleConfiguration config = clusterConfig().clusterMigrationSource(null);
+        start(config);
+        String registry = "rest-storage:cluster:locks-partitions";
+        for (String path : List.of("/team", "/")) {
+            api().body("first").put("/team/item").then().statusCode(200);
+            api().queryParam("recursive", true).delete(path).then().statusCode(200);
+            start(config);
+            assertTrue(target.sismember(registry, "team"));
+            api().get("/").then().statusCode(404);
+            api().queryParam("recursive", true).delete("/").then().statusCode(404);
+            api().body("second").put("/team/new").then().statusCode(200);
+            assertTrue(api().get("/").then().statusCode(200).extract().asString().contains("team"));
+            assertEquals("second", api().get("/team/new").then().statusCode(200).extract().asString());
+        }
+    }
+
+    @Test
     public void customClusterRestartsWithAChildLockAfterRecursiveParentDelete() throws Exception {
         ModuleConfiguration config = clusterConfig().clusterMigrationSource(null).lockPrefix("custom:locks");
         start(config);
@@ -297,12 +370,9 @@ public class ClusterDataMigrationTest extends RedisClusterTestBase {
         api().header("x-lock", "alice").header("x-lock-mode", "reject").header("x-lock-expire-after", 600)
                 .delete("/team/a").then().statusCode(200);
         api().queryParam("recursive", true).delete("/team").then().statusCode(200);
-        // Pruning runs asynchronously after the response. Wait until the lock is on its own.
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (target.sismember("custom:locks-partitions", "team") && System.nanoTime() < deadline) {
-            Thread.sleep(10);
-        }
-        assertFalse(target.sismember("custom:locks-partitions", "team"));
+        assertTrue(target.sismember("custom:locks-partitions", "team"));
+        // Simulate a registry entry removed by an older deployment while the child lock was active.
+        target.srem("custom:locks-partitions", "team");
         String lock = "custom:locks:{team}:a";
         long before = target.pttl(lock);
         assertTrue(before > 0);

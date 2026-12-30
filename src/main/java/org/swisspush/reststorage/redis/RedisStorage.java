@@ -1206,13 +1206,6 @@ public class RedisStorage implements Storage {
     }
 
     /**
-     * Invoked once a resource was stored successfully under the given key, right before its endHandler is called.
-     */
-    protected void afterPut(RedisAPI redisAPI, String key) {
-        // nothing to do
-    }
-
-    /**
      * The Put Command Execution.
      * If the get script cannot be found under the sha in luaScriptState, reload the script.
      * To avoid infinite recursion, we limit the recursion.
@@ -1258,7 +1251,6 @@ public class RedisStorage implements Storage {
                         } else if (LockMode.REJECT.text().equals(result)) {
                             rejected(handler);
                         } else {
-                            afterPut(redisAPI, keys.get(0));
                             d.endHandler.handle(null);
                         }
                     } else {

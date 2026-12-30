@@ -77,7 +77,7 @@ public final class PartitionContext {
 
     /**
      * True when this operation's key is targeting exactly a partition's top-level segment - i.e. the
-     * tagged key is {@code <leading separators>{tag}} with no further path suffix - as opposed to some
+     * tagged key is {@code :{tag}} with no further path suffix - as opposed to some
      * deeper resource nested under that partition. Only meaningful when {@link #getTag()} is non-null;
      * always {@code false} when the path has no partition-able segment.
      *
@@ -113,10 +113,11 @@ public final class PartitionContext {
     }
 
     private static String firstSegment(String key) {
-        int start = 0;
-        while (key.startsWith(PATH_SEP, start)) {
-            start += PATH_SEP.length();
+        if (key.startsWith(PATH_SEP + PATH_SEP)) {
+            // An empty first segment creates an untagged ancestor. Collapsing it could overwrite a distinct key.
+            throw new IllegalArgumentException("Repeated leading separators in cluster path " + key);
         }
+        int start = key.startsWith(PATH_SEP) ? PATH_SEP.length() : 0;
         int end = key.indexOf(PATH_SEP, start);
         return key.substring(start, end < 0 ? key.length() : end);
     }
@@ -217,6 +218,7 @@ public final class PartitionContext {
      * Builds the {@link PartitionContext} to use for one storage operation on the given encoded path.
      *
      * The root has no partition tag. Cluster storage handles root listings and deletes via the registry.
+     * An empty first segment before another separator is ambiguous and fails migration preflight.
      *
      * @param encodedPath  the plain resource path with encoded separators (e.g. {@code :project:server:test})
      * @param expirableSet the (untagged, global) expirable-set key configured for this storage
@@ -226,10 +228,7 @@ public final class PartitionContext {
         if (tag == null) {
             return new PartitionContext(encodedPath, expirableSet, null);
         }
-        int leadingSeps = 0;
-        while (encodedPath.startsWith(PATH_SEP, leadingSeps)) {
-            leadingSeps += PATH_SEP.length();
-        }
+        int leadingSeps = encodedPath.startsWith(PATH_SEP) ? PATH_SEP.length() : 0;
         // Escaping braces can change the length of the segment.
         int segmentEnd = encodedPath.indexOf(PATH_SEP, leadingSeps);
         if (segmentEnd == -1) {

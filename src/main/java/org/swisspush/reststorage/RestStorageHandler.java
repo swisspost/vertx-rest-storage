@@ -92,6 +92,18 @@ public class RestStorageHandler implements Handler<HttpServerRequest> {
             log.info("Authentication enabled for HTTP API");
         }
 
+        if (config.getStorageType() == ModuleConfiguration.StorageType.rediscluster) {
+            router.routeWithRegex(prefixFixed + ".*").handler(ctx -> {
+                // Check before cleanPath can turn an ambiguous path into a different resource or even root.
+                String path = ctx.request().path().substring(prefixFixed.length()).replace("..", "");
+                if (path.startsWith("//")) {
+                    respondWithBadRequest(ctx.request(), "Repeated leading slashes are not supported in cluster paths");
+                    return;
+                }
+                ctx.next();
+            });
+        }
+
         router.postWithRegex(".*_cleanup").handler(this::cleanup);
 
         router.postWithRegex(prefixFixed + ".*").handler(this::storageExpand);

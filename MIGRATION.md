@@ -154,8 +154,8 @@ Without a source or a migration record, cluster startup checks the following bef
   belongs to a cluster path or the original plain path `/{team}/item`.
 * Startup scans key names on every primary in bounded pages. It checks all six default plain prefixes
   and explicit overrides, including locks that remain after the last document expires. Keys under custom
-  prefixes normally need a valid tag in the partition registry. A recursive delete can remove the
-  partition while a child lock is still active. For an exact match in the layout registry, startup
+  prefixes normally need a valid tag in the partition registry. Older builds could remove the
+  tag while a child lock was still active. For an exact match in the layout registry, startup
   also accepts a tagged child lock with an owner, a valid mode and an expiry. The lock keeps its
   original deadline and continues to protect that path after restart.
 * The scan also checks completion records created before the shared layout registry existed. A
@@ -309,6 +309,13 @@ overlapping target prefixes, conflicting layout registrations or completion reco
 on a shared server, a root document or an incompatible index type encountered during the scan.
 Check the cause before retrying. A successful preview deployment can report `memory.safeToMigrate: false`.
 When `alreadyDone` is true, the report contains no memory plan.
+
+**Resolve repeated leading separators before copying.** Both dry run and migration preflight reject
+paths with an empty first segment, including expiry entries for documents that are already gone.
+For example, `rest-storage:resources::team:item` and `rest-storage:resources:team:item` can hold
+different documents. Back up the source, inspect both paths in normal mode and move affected data
+to distinct named paths. Check the corresponding collections, expiry entries, locks and delta
+history, then repeat the dry run. Cluster HTTP requests with repeated leading slashes return HTTP 400.
 
 **Check an unexpected zero count before copying.** With `alreadyDone: false`, verify the source host,
 port and all six prefixes against known data. A real run that finds no data still sets the completion
@@ -508,9 +515,10 @@ retrying. See the [lock sequence](docs/MigrateTool.md) and the [write checks](do
 - Check for remaining plain keys, including live locks and delta history. For a layout switch, configure
   `clusterMigrationSource` and disjoint target prefixes. See [single Redis](#switching-the-key-layout-of-a-single-redis).
 - For an existing custom cluster layout, verify the six prefixes and the partition registry. Preserve
-  the keys while investigating missing partition registrations. Older builds could drop a partition
-  after a recursive delete while expired children still awaited cleanup. Check the tagged expiry
-  index and verify that its members belong to this cluster layout before restoring a missing tag.
+  the keys while investigating missing partition registrations. Older builds could drop a tag after
+  a concurrent PUT or while expired children still awaited cleanup. During a rolling update this can
+  still happen until all instances handling DELETE use the new code. Check the tagged resources,
+  collections, locks and expiry index against the registered layout before restoring a missing tag.
   Startup does not automatically register ambiguous keys.
 - If the error says `Cannot rule out unmigrated data`, a target prefix overlaps a default plain namespace
   without a matching completion record. Use disjoint prefixes for a fresh deployment. On an existing

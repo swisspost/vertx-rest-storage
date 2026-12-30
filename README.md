@@ -365,7 +365,7 @@ migration memory, acquiring a migration lock or writing layout metadata.
 | `httpRequestHandlerAuthenticationEnabled` | `false` | Enable HTTP Basic authentication. Set both credentials when enabled. |
 | `httpRequestHandlerUsername` | `null` | HTTP username. |
 | `httpRequestHandlerPassword` | `null` | HTTP password. |
-| `prefix` | `""` | URL path prefix for resource requests. |
+| `prefix` | `""` | URL path prefix for resource requests. For cluster storage and migration, use `/api` without a trailing slash, `/` or `""`. |
 | `storageAddress` | `resource-storage` | Event bus address of the storage handler. |
 | `editorConfig` | `null` | Additional editor settings. |
 | `confirmCollectionDelete` | `false` | Require `recursive=true` to delete a collection. |
@@ -550,9 +550,10 @@ making `get`, `put` and `del` cluster-safe for non-root paths **without any chan
 the dedicated `put-cluster.lua`/`del-cluster.lua` variants and the special handling of the root path). Different
 top-level path segments can land on different slots and nodes. Multiple tags can share a slot.
 
-Cluster requests with repeated leading slashes after the configured prefix return HTTP 400.
-Use `/team/item`. A path such as `///team/item` can represent a distinct key in plain Redis.
-Migration stops if it finds an empty first segment, so the two documents cannot be merged by accident.
+Cluster requests require exactly one slash between the URL prefix and the first path segment.
+For `prefix="/api"`, use `/api/team/item`. Both `/apiteam/item` and `/api//team/item` return HTTP 400.
+Plain Redis can hold distinct documents at paths that differ in their leading slashes.
+Check [legacy paths and key prefixes](MIGRATION.md#overview) before migrating.
 
 For [cleanup](#redis-cleanup), `RedisClusterStorage` uses `cleanup-cluster.lua` and declares the
 partition's hash-tagged expiry index as a key for routing. `RedisStorage` uses `cleanup.lua`

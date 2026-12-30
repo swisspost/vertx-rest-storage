@@ -23,6 +23,13 @@ public final class PartitionContext {
     /** The path segment separator used by {@code RedisStorage.encodePath(String)}. */
     public static final String PATH_SEP = ":";
 
+    public static final String INVALID_PATH = "Cluster paths must be absolute without repeated leading slashes";
+
+    /** The empty path and "/" both denote root. All other paths start with exactly one slash. */
+    public static boolean invalidPath(String path) {
+        return !path.isEmpty() && (!path.startsWith("/") || path.startsWith("//"));
+    }
+
     // Redis Cluster hash tags use the *first* '{' and the first following '}' in the key to
     // determine the slot, so a raw path segment's own literal '{'/'}' characters cannot be embedded
     // verbatim inside our synthetic hash tag - and must not simply be discarded either (two distinct
@@ -224,18 +231,19 @@ public final class PartitionContext {
      * @param expirableSet the (untagged, global) expirable-set key configured for this storage
      */
     public static PartitionContext forPath(String encodedPath, String expirableSet) {
+        if (!encodedPath.isEmpty() && !encodedPath.startsWith(PATH_SEP)) {
+            throw new IllegalArgumentException("Missing leading separator in cluster path " + encodedPath);
+        }
         String tag = derivePartitionTag(encodedPath);
         if (tag == null) {
             return new PartitionContext(encodedPath, expirableSet, null);
         }
-        int leadingSeps = encodedPath.startsWith(PATH_SEP) ? PATH_SEP.length() : 0;
         // Escaping braces can change the length of the segment.
-        int segmentEnd = encodedPath.indexOf(PATH_SEP, leadingSeps);
+        int segmentEnd = encodedPath.indexOf(PATH_SEP, PATH_SEP.length());
         if (segmentEnd == -1) {
             segmentEnd = encodedPath.length();
         }
-        String taggedKey = encodedPath.substring(0, leadingSeps) + "{" + tag + "}"
-                + encodedPath.substring(segmentEnd);
+        String taggedKey = PATH_SEP + "{" + tag + "}" + encodedPath.substring(segmentEnd);
         String taggedExpirableSet = expirableSet + ":{" + tag + "}";
         boolean topLevel = segmentEnd == encodedPath.length();
         return new PartitionContext(taggedKey, taggedExpirableSet, tag, topLevel);

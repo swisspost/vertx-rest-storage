@@ -3,6 +3,7 @@ package org.swisspush.reststorage.migration.tasks;
 import io.restassured.specification.RequestSpecification;
 import io.vertx.core.DeploymentOptions;
 import io.vertx.core.Vertx;
+import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.redis.client.RedisClientType;
@@ -90,8 +91,12 @@ public class ClusterDataMigrationTest extends RedisClusterTestBase {
     }
 
     private void startStandalone() throws Exception {
-        start(new ModuleConfiguration().storageType(ModuleConfiguration.StorageType.redis)
-                .redisHost(STANDALONE.getHost()).redisPort(STANDALONE.getMappedPort(6379)));
+        start(standaloneConfig());
+    }
+
+    private ModuleConfiguration standaloneConfig() {
+        return new ModuleConfiguration().storageType(ModuleConfiguration.StorageType.redis)
+                .redisHost(STANDALONE.getHost()).redisPort(STANDALONE.getMappedPort(6379));
     }
 
     private ModuleConfiguration clusterConfig() {
@@ -189,6 +194,101 @@ public class ClusterDataMigrationTest extends RedisClusterTestBase {
     }
 
     @Test
+    public void clusterUrlPrefixMustEndAtAPathBoundary() throws Exception {
+        start(clusterConfig().clusterMigrationSource(null).prefix("/api"));
+        api().body("visible").put("/api/team/item").then().statusCode(200);
+        api().body("hidden").put("/apiother/item").then().statusCode(400);
+        assertFalse(target.exists("rest-storage:cluster:resources{other}:item"));
+        assertEquals(Set.of("team"), target.smembers("rest-storage:cluster:locks-partitions"));
+        assertTrue(api().get("/api/").then().statusCode(200).extract().asString().contains("team"));
+        api().queryParam("recursive", true).delete("/api/").then().statusCode(200);
+        api().get("/api/team/item").then().statusCode(404);
+    }
+
+    @Test
+    public void trailingSourceUrlSlashCannotTurnARealDocumentIntoAnEmptyMigration() throws Exception {
+        start(standaloneConfig().prefix("/api/"));
+        api().body("original").put("/api/team/item").then().statusCode(200);
+        assertTrue(source.exists("rest-storage:resourcesteam:item"));
+        Map<String, String> before = snapshot(source);
+        ModuleConfiguration config = clusterConfig().prefix("/api");
+        Map<String, Object> settings = new LinkedHashMap<>(config.getClusterMigrationSource());
+        settings.put("prefix", "/api/");
+        config.clusterMigrationSource(settings);
+        for (boolean preview : List.of(true, false)) {
+            ExecutionException failure = assertThrows(ExecutionException.class, () ->
+                    start(config.clusterMigrationDryRun(preview)));
+            assertTrue(failure.toString(), failure.getCause().getMessage().contains("URL prefix"));
+            assertEquals(before, snapshot(source));
+            assertTargetEmpty();
+        }
+    }
+
+    @Test
+    public void inPlaceCopyCannotOverwriteALegacyRelativePathEvenAfterChangingTheUrlPrefix() throws Exception {
+        ModuleConfiguration original = standaloneConfig().prefix("/api/").resourcesPrefix("tenant");
+        start(original);
+        // The original HTTP handler accepts both paths. The second key is also the proposed
+        // destination of the first. Use Vert.x to send literal braces without URL encoding.
+        String plain = "/api//team/item";
+        String braced = "/api/Cluster/{team}/item";
+        assertEquals(200, rawRequest("PUT", plain, "first").statusCode());
+        assertEquals(200, vertx.createHttpClient().request(HttpMethod.PUT, httpPort, "127.0.0.1", braced)
+                .compose(request -> request.send("second")).toCompletionStage().toCompletableFuture()
+                .get(10, TimeUnit.SECONDS).statusCode());
+        assertEquals("first", source.hget("tenant:team:item", "resource"));
+        assertEquals("second", source.hget("tenantCluster:{team}:item", "resource"));
+        ModuleConfiguration copy = standaloneConfig().storageType(ModuleConfiguration.StorageType.rediscluster)
+                .clusterMigrationSourceStopped(true).resourcesPrefix("tenantCluster")
+                .clusterMigrationSource(Map.of("resourcesPrefix", "tenant"));
+        for (String url : List.of("/api/", "/api")) {
+            for (boolean preview : List.of(true, false)) {
+                // A real copy would fail at SADD after overwriting the second document.
+                if (!preview) {
+                    source.set("rest-storage:cluster:locks-partitions", "wrong type");
+                }
+                Map<String, String> before = snapshot(source);
+                ExecutionException failure = assertThrows(ExecutionException.class, () ->
+                        start(copy.prefix(url).clusterMigrationDryRun(preview)));
+                assertTrue(failure.toString(), failure.getCause().getMessage().contains("prefix"));
+                assertEquals(before, snapshot(source));
+                if (!preview) {
+                    source.del("rest-storage:cluster:locks-partitions");
+                }
+            }
+        }
+        start(original);
+        assertEquals("first", rawRequest("GET", plain, "").body());
+        assertEquals("second", vertx.createHttpClient().request(HttpMethod.GET, httpPort, "127.0.0.1", braced)
+                .compose(request -> request.send()).compose(response -> response.body())
+                .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS).toString());
+    }
+
+    @Test
+    public void sharedTextInKeyPrefixesIsSafeOnSeparateServers() throws Exception {
+        start(standaloneConfig().prefix("/api").resourcesPrefix("tenant"));
+        api().body("original").put("/api/team/item").then().statusCode(200);
+        Map<String, String> before = snapshot(source);
+        ModuleConfiguration config = clusterConfig().prefix("/api").resourcesPrefix("tenantCluster");
+        Map<String, Object> settings = new LinkedHashMap<>(config.getClusterMigrationSource());
+        settings.put("resourcesPrefix", "tenant");
+        config.clusterMigrationSource(settings);
+        start(config.clusterMigrationDryRun(true));
+        assertTargetEmpty();
+        start(config.clusterMigrationDryRun(false));
+        assertEquals("original", api().get("/api/team/item").then().statusCode(200).extract().asString());
+        assertEquals(before, snapshot(source));
+    }
+
+    private void assertTargetEmpty() {
+        for (int port : ports) {
+            try (Jedis primary = new Jedis("127.0.0.1", port)) {
+                assertEquals("No target keys expected on " + port, 0L, primary.dbSize().longValue());
+            }
+        }
+    }
+
+    @Test
     public void migrationRejectsAmbiguousKeysAndNormalModeCanStillReadBothDocuments() throws Exception {
         api().body("canonical").put("/team/item").then().statusCode(200);
         assertEquals(200, rawRequest("PUT", "///team/item", "distinct").statusCode());
@@ -212,11 +312,7 @@ public class ClusterDataMigrationTest extends RedisClusterTestBase {
                     start(clusterConfig().clusterMigrationDryRun(preview)));
             assertTrue(failure.toString(), failure.getCause().getMessage().contains("Repeated leading separators"));
             assertEquals(before, snapshot(source));
-            for (int port : ports) {
-                try (Jedis primary = new Jedis("127.0.0.1", port)) {
-                    assertEquals("No target keys expected on " + port, 0L, primary.dbSize().longValue());
-                }
-            }
+            assertTargetEmpty();
         }
     }
 
@@ -227,11 +323,7 @@ public class ClusterDataMigrationTest extends RedisClusterTestBase {
             ExecutionException failure = assertThrows(ExecutionException.class, () ->
                     start(clusterConfig().lockPrefix("tenant}x:locks").clusterMigrationDryRun(preview)));
             assertTrue(failure.toString(), failure.getCause().getMessage().contains("lockPrefix cannot contain '}'"));
-            for (int port : ports) {
-                try (Jedis primary = new Jedis("127.0.0.1", port)) {
-                    assertEquals("No target keys expected on " + port, 0L, primary.dbSize().longValue());
-                }
-            }
+            assertTargetEmpty();
             assertEquals("original", source.hget("rest-storage:resources:team:item", "resource"));
         }
     }

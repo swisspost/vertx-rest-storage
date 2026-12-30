@@ -46,6 +46,15 @@ With `storageType: "rediscluster"`, the default data keys add `cluster` immediat
 The source uses the plain defaults for target prefixes that are unset, `null` or equal to their
 cluster defaults. Other target prefix overrides carry over to the source. To override this behavior,
 set the original six prefixes explicitly in `clusterMigrationSource`.
+
+**Check the URL prefix on both sides.** Cluster startup and migration accept `""`, `/` and
+prefixes such as `/api`. A non-root prefix ending in `/` blocks startup. In normal mode,
+`prefix="/api/"` can turn `/api/team/item` into `rest-storage:resourcesteam:item`. The missing
+separator puts it outside the `rest-storage:resources:*` scan. Changing the setting alone leaves
+that document behind. Before retrying, back up the source and inspect the original key names,
+including collections, locks, delta history and expiry entries. Resolve relative paths and
+verify distinct documents using a restored copy before switching traffic.
+
 Target prefixes must be disjoint from each other, the partition registry and the migration and cleanup
 namespaces. Equal prefixes and prefixes nested under another with a colon separator fail validation.
 Keep `{` out of target prefixes. Redis uses the first opening brace to locate the hash tag, so a brace
@@ -411,11 +420,9 @@ Keep them for recovery. The application never switches back automatically.
    by your application before resuming traffic.
 
 **Custom prefixes and root listings.** Normal-mode `POST /?storageExpand=true&listOnly=true`
-scans for `<resourcesPrefix>*`. If a target prefix begins with that exact string, a partial or
-completed in-place copy can appear in the results. For example, `rest-storage:resources-cluster`
-matches `rest-storage:resources*` even though the migration's colon-separated overlap check passes.
-Use the default cluster prefixes or choose names outside the original resource prefix. If a copy
-already exists, list individual collections and verify root results before using them for bulk work.
+scans for `<resourcesPrefix>*`. Older copies under `rest-storage:resources-cluster` can appear in
+the results for `rest-storage:resources*`. List individual collections and verify root results
+before using them for bulk work. New in-place copies reject this prefix combination.
 
 For a new migration after the source has changed, use an empty target namespace. Replaying the copy alone
 would leave keys that have since been deleted from the source. When retrying a failed copy from a stopped,
@@ -430,7 +437,11 @@ Redis must have enough memory for both the original keys and the hash-tagged cop
 rollback. **Avoid deleting keys with `rest-storage:*` or `delta:*` patterns.** Both layouts match these patterns.
 
 Use disjoint prefixes for the two layouts. Equal prefixes or a prefix nested inside another with a colon
-separator could overwrite original keys. The defaults are disjoint. For separate connections the module
+separator could overwrite original keys. For a new in-place copy, destination namespaces must also
+avoid starting with any nonempty source resource, collection, lock or delta prefix. For example,
+`tenantCluster:{team}:item` may already be an original document under `tenant`. The dry run and
+live preflight both reject this combination, even if the URL prefix has since changed.
+Separate Redis servers may reuse the same names. The defaults are disjoint. For separate connections the module
 compares Redis server IDs using `INFO server` before taking the lock. This identifies in-place copies
 even when host names differ. It rejects unverifiable IDs and overlapping layouts on the same server.
 

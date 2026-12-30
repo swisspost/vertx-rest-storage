@@ -43,7 +43,6 @@ import java.util.function.Consumer;
 public class RedisClusterStorage extends RedisStorage {
 
     private static final String REDIS_PROVIDER_FAIL_MSG = "redisProvider.redis() failed";
-    private static final String AMBIGUOUS_PATH = "Repeated leading slashes are not supported in cluster paths";
 
     private final Logger log = LoggerFactory.getLogger(RedisClusterStorage.class);
 
@@ -79,7 +78,7 @@ public class RedisClusterStorage extends RedisStorage {
 
     @Override
     public Optional<Float> getCurrentMemoryUsage(String path) {
-        if (path.startsWith("//")) {
+        if (PartitionContext.invalidPath(path)) {
             return Optional.empty();
         }
         PartitionContext partition = partitionContextFor(path);
@@ -195,10 +194,10 @@ public class RedisClusterStorage extends RedisStorage {
 
     // Storage can also be called directly, without the HTTP path checks.
     private boolean rejectAmbiguousPath(String path, Handler<Resource> handler) {
-        if (!path.startsWith("//")) {
+        if (!PartitionContext.invalidPath(path)) {
             return false;
         }
-        error(handler, AMBIGUOUS_PATH);
+        error(handler, PartitionContext.INVALID_PATH);
         return true;
     }
 
@@ -241,12 +240,12 @@ public class RedisClusterStorage extends RedisStorage {
     /** Lists the resources below a path within its partition. */
     @Override
     public void list(String path, int limit, String filter, long cursor, Handler<PathListResource> handler) {
-        boolean ambiguous = path.startsWith("//");
+        boolean ambiguous = PartitionContext.invalidPath(path);
         if (ambiguous || partitionContextFor(path).getTag() == null) {
             // Same as storageExpand: root spans all partitions, which a single SCAN cursor cannot cover.
             PathListResource r = new PathListResource();
             r.error = true;
-            r.errorMessage = ambiguous ? AMBIGUOUS_PATH : "listOnly at root is not supported with storageType rediscluster";
+            r.errorMessage = ambiguous ? PartitionContext.INVALID_PATH : "listOnly at root is not supported with storageType rediscluster";
             r.paths = Collections.emptyList();
             handler.handle(r);
             return;

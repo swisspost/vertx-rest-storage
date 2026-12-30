@@ -18,6 +18,7 @@ import io.vertx.ext.web.handler.BasicAuthHandler;
 import org.apache.commons.lang.StringUtils;
 import org.slf4j.Logger;
 import org.swisspush.reststorage.exception.RestStorageExceptionFactory;
+import org.swisspush.reststorage.redis.cluster.PartitionContext;
 import org.swisspush.reststorage.util.*;
 
 import java.text.DecimalFormat;
@@ -96,8 +97,8 @@ public class RestStorageHandler implements Handler<HttpServerRequest> {
             router.routeWithRegex(prefixFixed + ".*").handler(ctx -> {
                 // Check before cleanPath can turn an ambiguous path into a different resource or even root.
                 String path = ctx.request().path().substring(prefixFixed.length()).replace("..", "");
-                if (path.startsWith("//")) {
-                    respondWithBadRequest(ctx.request(), "Repeated leading slashes are not supported in cluster paths");
+                if (PartitionContext.invalidPath(path)) {
+                    respondWithBadRequest(ctx.request(), PartitionContext.INVALID_PATH);
                     return;
                 }
                 ctx.next();

@@ -162,6 +162,13 @@ public class ClusterPartitionMigrationTask implements Task {
         }
 
         public static KeyPrefixes of(ModuleConfiguration config) {
+            // A trailing slash is stripped along with the URL prefix. The old HTTP handler then
+            // writes e.g. "docsteam:item", outside the "docs:*" namespace scanned by migration.
+            String url = config.getPrefix();
+            if (url != null && url.endsWith("/") && !url.equals("/")) {
+                throw new IllegalArgumentException("URL prefix must not end with '/' except at root. "
+                        + "Check for legacy keys missing the separator before changing the prefix.");
+            }
             return new KeyPrefixes(config.getResourcesPrefix(), config.getCollectionsPrefix(),
                     config.getDeltaResourcesPrefix(), config.getDeltaEtagsPrefix(), config.getExpirablePrefix(),
                     config.getLockPrefix());
@@ -222,10 +229,14 @@ public class ClusterPartitionMigrationTask implements Task {
                                          ModuleConfiguration config) {
         sourceStopped = config.isClusterMigrationSourceStopped();
         memorySettings = new MigrationMemoryGuard.Settings(config);
-        overlap = findOverlap(sourcePrefixes, checkedTargetPrefixes(targetPrefixes));
-        if (sourceProvider == targetProvider && overlap != null) {
-            throw new IllegalArgumentException(overlap);
+        List<String> targets = checkedTargetPrefixes(targetPrefixes);
+        String conflict = findOverlap(sourcePrefixes, targets);
+        if (sourceProvider == targetProvider && conflict != null) {
+            throw new IllegalArgumentException(conflict);
         }
+        // Only a new in-place copy needs the additional legacy-path check. A completed copy
+        // can still restart under its registered prefixes without writing to the source again.
+        overlap = conflict != null ? conflict : findRelativePathOverlap(sourcePrefixes, targets);
         this.sourceProvider = sourceProvider;
         this.targetProvider = targetProvider;
         this.sourcePrefixes = sourcePrefixes;
@@ -339,6 +350,21 @@ public class ClusterPartitionMigrationTask implements Task {
                 if (overlaps(target, source)) {
                     return "Target key prefix '" + target + "' overlaps source key prefix '" + source
                             + "'. Use disjoint prefixes when migrating on one Redis.";
+                }
+            }
+        }
+        return null;
+    }
+
+    // An old relative path "Cluster/{team}/item" under "tenant" already owns the proposed
+    // destination "tenantCluster:{team}:item". The global expiry index has no path suffix.
+    private static String findRelativePathOverlap(KeyPrefixes source, List<String> targets) {
+        for (String prefix : List.of(source.resources, source.collections, source.deltaResources,
+                source.deltaEtags, source.lock)) {
+            for (String target : targets) {
+                if (!prefix.isEmpty() && target.startsWith(prefix)) {
+                    return "Target key prefix '" + target + "' starts with source key prefix '" + prefix
+                            + "'. Choose disjoint prefixes to preserve legacy relative paths on the same Redis.";
                 }
             }
         }

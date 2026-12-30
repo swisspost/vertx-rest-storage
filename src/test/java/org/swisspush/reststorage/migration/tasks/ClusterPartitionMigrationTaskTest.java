@@ -274,7 +274,7 @@ public class ClusterPartitionMigrationTaskTest {
     }
 
     /** A lease that is held as long as {@link #remainingChecks} allows, without any refresh timer. */
-    private static final class TestLease implements MigrationLease {
+    static final class TestLease implements MigrationLease {
         private final String lockKey;
         private final String token = UUID.randomUUID().toString();
         private final AtomicInteger remainingChecks;

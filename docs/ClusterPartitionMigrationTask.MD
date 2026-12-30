@@ -26,6 +26,9 @@ after all old writers have stopped. See the [startup settings](../MIGRATION.md#c
   An older build that ignores this flag can start a real copy.
 - Start with an empty target namespace. These examples use the [default prefixes](#key-layout).
   Keep all six target prefixes disjoint and free of `{` so the path supplies the first hash tag.
+  Check [legacy URL prefixes](../MIGRATION.md#overview) such as `/api/` before changing any settings.
+  On the same Redis, choose target names outside the original path prefixes. A destination
+  starting with a nonempty source path prefix could overwrite an original with a missing separator.
   Also exclude `}` from the destination `lockPrefix` to keep the registry and its write permit in one slot.
   On a shared server, keep the target prefixes disjoint from the source as well.
   Set the original prefixes in `clusterMigrationSource`. Check that the
@@ -450,6 +453,15 @@ primary or a direct connection to a sharded source stops the migration before an
 document must remain readable after replacing an expired destination document and running cleanup.
 The tests also check older completion records on a non-seed primary, restart with a surviving child
 lock after recursive deletion, and cleanup of expired children after a restart.
+
+[`ClusterMigrationRecoveryTest`](../src/test/java/org/swisspush/reststorage/migration/tasks/ClusterMigrationRecoveryTest.java)
+places the document, partition registry and migration lock on three different primaries. It delays
+authorized writes until a replacement owner completes the migration and checks that the old owner
+cannot overwrite a document, restore an old expiry or change the registry. It also promotes a
+synchronized replica during a copy and verifies that the changed slot map prevents completion.
+The restart tests enable append-only persistence with `appendfsync always`, stop Redis processes
+abruptly and verify recovery of both an interrupted journal and a completed copy. These tests
+do not cover promotion of a replica that has lost acknowledged writes.
 
 [`ClusterPartitionMigrationTaskTest`](../src/test/java/org/swisspush/reststorage/migration/tasks/ClusterPartitionMigrationTaskTest.java)
 starts a standalone Redis (source) and a single-node Redis **Cluster** (target) with Testcontainers, so the target

@@ -249,6 +249,7 @@ public class RedisClusterStorageTest {
             assertThrows(IllegalArgumentException.class, () -> PartitionContext.forPath(path, "exp"));
         }
         assertEquals(":{team}:item", PartitionContext.forPath(":team:item", "exp").getKey());
+        assertThrows(IllegalArgumentException.class, () -> PartitionContext.forPath("team:item", "exp"));
     }
 
     @Test
@@ -342,7 +343,7 @@ public class RedisClusterStorageTest {
         FakeRedisAPI api = new FakeRedisAPI(inv -> bulk("notFound"));
         RedisClusterStorage storage = newClusterStorage(api);
         int before = api.invocations.size();
-        for (String path : List.of("//", "//team/item", "///team/item")) {
+        for (String path : List.of("team/item", "//", "//team/item", "///team/item")) {
             List<Resource> results = new ArrayList<>();
             storage.get(path, null, 0, -1, results::add);
             storage.put(path, null, false, -1, results::add);

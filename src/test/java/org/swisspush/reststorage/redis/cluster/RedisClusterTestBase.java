@@ -24,10 +24,16 @@ public abstract class RedisClusterTestBase {
     protected static final List<String> PARTITIONS = List.of("alpha", "beta", "gamma", "delta", "epsilon", "zeta");
     private static GenericContainer<?> clusterContainer;
     protected static final int[] ports = new int[3];
+    protected static int sparePort;
     private static final Random RANDOM = new Random();
 
     @BeforeClass
     public static void startCluster() throws Exception {
+        startCluster(false);
+    }
+
+    /** Recovery tests need separate persistence files and a reachable port for a promoted replica. */
+    protected static void startCluster(boolean durable) throws Exception {
         if (!Boolean.getBoolean("reststorage.test.requireDocker")) {
             Assume.assumeTrue("Docker is required", DockerClientFactory.instance().isDockerAvailable());
         }
@@ -37,10 +43,11 @@ public abstract class RedisClusterTestBase {
             ports[i] = freePort();
             // Every node announces 127.0.0.1:<port>, which is mapped to the same port on the host.
             container.withFixedExposedPort(ports[i], ports[i]);
-            script.append("redis-server --port ").append(ports[i])
-                    .append(" --cluster-enabled yes --cluster-config-file nodes-").append(ports[i]).append(".conf")
-                    .append(" --maxmemory 512mb --maxmemory-policy noeviction")
-                    .append(" --cluster-announce-ip 127.0.0.1 --save '' --appendonly no --daemonize yes && ");
+            script.append(serverCommand(ports[i], durable)).append(" && ");
+        }
+        if (durable) {
+            sparePort = freePort();
+            container.withFixedExposedPort(sparePort, sparePort);
         }
         script.append("sleep 1 && redis-cli --cluster create");
         for (int port : ports) {
@@ -59,6 +66,30 @@ public abstract class RedisClusterTestBase {
                 }
                 Thread.sleep(100);
             }
+        }
+    }
+
+    private static String serverCommand(int port, boolean durable) {
+        return "redis-server --port " + port + " --cluster-enabled yes --cluster-config-file nodes-" + port + ".conf"
+                + " --maxmemory 512mb --maxmemory-policy noeviction --cluster-announce-ip 127.0.0.1"
+                + " --save '' --daemonize yes --dbfilename dump-" + port + ".rdb"
+                + (durable ? " --appendonly yes --appendfsync always --appenddirname appendonlydir-" + port
+                        + " --repl-diskless-sync-delay 0" : " --appendonly no");
+    }
+
+    protected static void startDurableNode(int port) throws Exception {
+        Container.ExecResult result = clusterContainer.execInContainer("sh", "-c", serverCommand(port, true));
+        if (result.getExitCode() != 0) {
+            throw new IllegalStateException("Redis failed to start: " + result.getStdout() + result.getStderr());
+        }
+    }
+
+    /** Kill only the Redis process inside this disposable container, without a graceful save. */
+    protected static void crashNode(int port) throws Exception {
+        int pid = redisCli(port, "info", "server").lines().filter(line -> line.startsWith("process_id:"))
+                .mapToInt(line -> Integer.parseInt(line.substring("process_id:".length()))).findFirst().orElseThrow();
+        if (pid <= 1 || clusterContainer.execInContainer("kill", "-9", String.valueOf(pid)).getExitCode() != 0) {
+            throw new IllegalStateException("Could not stop test primary on port " + port);
         }
     }
 

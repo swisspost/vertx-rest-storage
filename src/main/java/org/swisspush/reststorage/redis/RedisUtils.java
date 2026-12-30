@@ -15,6 +15,19 @@ public final class RedisUtils {
 
     private RedisUtils() {}
 
+    /** Escapes a literal key fragment before using it in a Redis MATCH pattern. */
+    public static String escapeRedisGlob(String value) {
+        StringBuilder escaped = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '*' || c == '?' || c == '[' || c == ']' || c == '\\') {
+                escaped.append('\\');
+            }
+            escaped.append(c);
+        }
+        return escaped.toString();
+    }
+
     /**
      * from https://github.com/vert-x3/vertx-redis-client/blob/3.9/src/main/java/io/vertx/redis/impl/RedisClientImpl.java#L94
      *

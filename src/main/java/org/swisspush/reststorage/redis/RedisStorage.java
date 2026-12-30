@@ -50,6 +50,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 
 import static org.swisspush.reststorage.redis.RedisUtils.toPayload;
 
@@ -113,6 +114,20 @@ public class RedisStorage implements Storage {
         RedisProvider redisProvider,
         RestStorageExceptionFactory exceptionFactory
     ) {
+        this(vertx, config, redisProvider, exceptionFactory, RedisBasedLock.STORAGE_PREFIX);
+    }
+
+    /**
+     * @param lockKeyPrefix key prefix of the storage's own locks (e.g. the one of the periodic cleanup)
+     */
+    protected RedisStorage(
+        Vertx vertx,
+        ModuleConfiguration config,
+        RedisProvider redisProvider,
+        RestStorageExceptionFactory exceptionFactory,
+        String lockKeyPrefix
+    ) {
+        config.validateRedisClientType();
         this.expirableSet = config.getExpirablePrefix();
         this.redisResourcesPrefix = config.getResourcesPrefix();
         this.redisCollectionsPrefix = config.getCollectionsPrefix();
@@ -131,7 +146,7 @@ public class RedisStorage implements Storage {
         this.storageIdentifier = config.getIdentifier();
         this.ID = UUID.randomUUID().toString();
         this.hostAndPort = config.getRedisHost() + ":" + config.getPort();
-        this.lock = new RedisBasedLock(redisProvider, exceptionFactory);
+        this.lock = new RedisBasedLock(redisProvider, exceptionFactory, lockKeyPrefix);
 
         this.redisVersion = redisProvider.redis().compose(redisAPI ->
                 RedisVersion.readRedisVersion(redisAPI, exceptionFactory));
@@ -209,6 +224,7 @@ public class RedisStorage implements Storage {
                     cleanup(cleanupEvent -> {
                             if (cleanupEvent.error) {
                                 log.warn("cleanup(): {}", cleanupEvent.errorMessage);
+                                return;
                             }
                             cleanupEvent.readStream
                                     .handler(this::logCleanupResult)
@@ -320,7 +336,7 @@ public class RedisStorage implements Storage {
         }
     }
 
-    private enum LuaScript {
+    protected enum LuaScript {
         GET("get.lua"), STORAGE_EXPAND("storageExpand.lua"), PUT("put.lua"), DELETE("del.lua"), CLEANUP("cleanup.lua");
 
         private final String file;
@@ -332,6 +348,14 @@ public class RedisStorage implements Storage {
         public String getFile() {
             return file;
         }
+    }
+
+    /**
+     * The classpath resource of the given Lua script. Overridden by the Redis Cluster storage to use the
+     * cluster variants of the scripts. Note: invoked from the constructor.
+     */
+    protected String luaScriptFile(LuaScript luaScript) {
+        return luaScript.getFile();
     }
 
     /**
@@ -384,7 +408,7 @@ public class RedisStorage implements Storage {
         }
 
         private String readLuaScriptFromClasspath(LuaScript luaScriptType) {
-            BufferedReader in = new BufferedReader(new InputStreamReader(this.getClass().getClassLoader().getResourceAsStream(luaScriptType.getFile())));
+            BufferedReader in = new BufferedReader(new InputStreamReader(this.getClass().getClassLoader().getResourceAsStream(luaScriptFile(luaScriptType))));
             StringBuilder sb;
             try {
                 sb = new StringBuilder();
@@ -560,8 +584,11 @@ public class RedisStorage implements Storage {
                         handler.handle(Buffer.buffer(bytes));
                         position += toRead;
                         doRead();
-                    } else {
+                    } else if (endHandler != null) {
                         endHandler.handle(null);
+                    } else {
+                        log.warn("ByteArrayReadStream: reached end of content but no endHandler is set " +
+                                "(handler() must be called after endHandler()); end signal will be lost");
                     }
                 }
             });
@@ -615,7 +642,7 @@ public class RedisStorage implements Storage {
         List<String> arguments = Arrays.asList(
                 redisResourcesPrefix,
                 redisCollectionsPrefix,
-                expirableSet,
+                expirableSetFor(key),
                 String.valueOf(System.currentTimeMillis()),
                 MAX_EXPIRE_IN_MILLIS,
                 String.valueOf(offset),
@@ -692,7 +719,7 @@ public class RedisStorage implements Storage {
         List<String> arguments = Arrays.asList(
                 redisResourcesPrefix,
                 redisCollectionsPrefix,
-                expirableSet,
+                expirableSetFor(key),
                 String.valueOf(System.currentTimeMillis()),
                 MAX_EXPIRE_IN_MILLIS,
                 StringUtils.join(subResources, ";"),
@@ -712,7 +739,7 @@ public class RedisStorage implements Storage {
                 pathListError(handler, redisProviderFailMsg);
                 return;
             }
-            scanResourcePage(redisEv.result(), cursor, matchPattern, limit, page -> {
+            scanResourcePage(redisEv.result(), key, cursor, matchPattern, limit, page -> {
                 if (page.error) {
                     pathListError(handler, page.errorMessage);
                 } else {
@@ -735,13 +762,14 @@ public class RedisStorage implements Storage {
      * @return the glob pattern to use with Redis {@code SCAN ... MATCH}
      */
     private String buildListMatchPattern(String key, String filter) {
-        StringBuilder pattern = new StringBuilder(redisResourcesPrefix).append(escapeRedisGlob(key));
+        StringBuilder pattern = new StringBuilder(RedisUtils.escapeRedisGlob(redisResourcesPrefix))
+                .append(RedisUtils.escapeRedisGlob(key));
         if (!key.isEmpty()) {
             pattern.append(':');
         }
         pattern.append('*');
         if (filter != null && !filter.isEmpty()) {
-            pattern.append(escapeRedisGlob(encodeFilter(filter))).append('*');
+            pattern.append(RedisUtils.escapeRedisGlob(encodeFilter(filter))).append('*');
         }
         return pattern.toString();
     }
@@ -761,14 +789,19 @@ public class RedisStorage implements Storage {
         String errorMessage;
     }
 
+    /** Cluster storage uses the encoded path to route every page to the same partition. */
+    protected Future<Response> scanResourceKeys(RedisAPI redisAPI, String key, long cursor, String matchPattern, int limit) {
+        return redisAPI.scan(Arrays.asList(String.valueOf(cursor), "MATCH", matchPattern, "COUNT", String.valueOf(limit)));
+    }
+
     /**
      * Performs exactly one Redis {@code SCAN} round starting at the given cursor, letting the caller
      * paginate across multiple {@code list} invocations instead of eagerly collecting the whole key space.
      * Redis may repeat keys within or across rounds; callers must deduplicate across the iteration.
      */
-    private void scanResourcePage(RedisAPI redisAPI, long cursor, String matchPattern, int limit, Handler<ScanPage> handler) {
-        // NON Cluster safe: SCAN is node-local in Redis Cluster and this implementation scans only one RedisAPI connection.
-        redisAPI.scan(Arrays.asList(String.valueOf(cursor), "MATCH", matchPattern, "COUNT", String.valueOf(limit))).onComplete(scanEv -> {
+    private void scanResourcePage(RedisAPI redisAPI, String key, long cursor, String matchPattern, int limit,
+                                  Handler<ScanPage> handler) {
+        scanResourceKeys(redisAPI, key, cursor, matchPattern, limit).onComplete(scanEv -> {
             if (scanEv.failed()) {
                 log.error("LIST scan request in storage {} failed with message", storageIdentifier,
                         exceptionFactory.newException("redisAPI.scan() failed", scanEv.cause()));
@@ -827,7 +860,7 @@ public class RedisStorage implements Storage {
                 args.add(ZMSCORE_FALLBACK_SCRIPT);
                 args.add("1");
             }
-            args.add(expirableSet);
+            args.add(expirableSetFor(key));
             args.addAll(keys);
             return supported ? redisAPI.zmscore(args) : redisAPI.eval(args);
         }).onComplete(scoreEv -> {
@@ -870,21 +903,9 @@ public class RedisStorage implements Storage {
         });
     }
 
-    private String decodeResourceKey(String resourceKey) {
+    protected String decodeResourceKey(String resourceKey) {
         String encodedPath = resourceKey.substring(redisResourcesPrefix.length());
         return ResourceNameUtil.resetReplacedColonsAndSemiColons(encodedPath.replaceAll(":", "/"));
-    }
-
-    private String escapeRedisGlob(String value) {
-        StringBuilder escaped = new StringBuilder(value.length());
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            if (c == '*' || c == '?' || c == '[' || c == ']' || c == '\\') {
-                escaped.append('\\');
-            }
-            escaped.append(c);
-        }
-        return escaped.toString();
     }
 
     /**
@@ -1171,7 +1192,7 @@ public class RedisStorage implements Storage {
                         List<String> arg = Arrays.asList(
                                 redisResourcesPrefix,
                                 redisCollectionsPrefix,
-                                expirableSet,
+                                expirableSetFor(key),
                                 merge ? "true" : "false",
                                 finalExpireInMillis,
                                 MAX_EXPIRE_IN_MILLIS,
@@ -1194,7 +1215,7 @@ public class RedisStorage implements Storage {
                 List<String> arguments = Arrays.asList(
                         redisResourcesPrefix,
                         redisCollectionsPrefix,
-                        expirableSet,
+                        expirableSetFor(key),
                         merge ? "true" : "false",
                         expireInMillis,
                         MAX_EXPIRE_IN_MILLIS,
@@ -1210,6 +1231,13 @@ public class RedisStorage implements Storage {
             }
         };
         handler.handle(d);
+    }
+
+    /**
+     * Invoked once a resource was stored successfully under the given key, right before its endHandler is called.
+     */
+    protected void afterPut(RedisAPI redisAPI, String key) {
+        // nothing to do
     }
 
     /**
@@ -1258,6 +1286,7 @@ public class RedisStorage implements Storage {
                         } else if (LockMode.REJECT.text().equals(result)) {
                             rejected(handler);
                         } else {
+                            afterPut(redisAPI, keys.get(0));
                             d.endHandler.handle(null);
                         }
                     } else {
@@ -1297,7 +1326,7 @@ public class RedisStorage implements Storage {
                 redisCollectionsPrefix,
                 redisDeltaResourcesPrefix,
                 redisDeltaEtagsPrefix,
-                expirableSet,
+                expirableSetFor(key),
                 String.valueOf(System.currentTimeMillis()),
                 MAX_EXPIRE_IN_MILLIS,
                 confirmCollectionDelete ? "true" : "false",
@@ -1308,6 +1337,14 @@ public class RedisStorage implements Storage {
                 lockExpireInMillis
         );
         reloadScriptIfLoglevelChangedAndExecuteRedisCommand(LuaScript.DELETE, new Delete(keys, arguments, handler), 0);
+    }
+
+    /**
+     * Whether a failed DELETE script execution (other than NOSCRIPT) is reported as error. By default it is
+     * reported as successful deletion, as it always was.
+     */
+    protected boolean failDeleteOnEvalshaError() {
+        return false;
     }
 
     /**
@@ -1341,7 +1378,8 @@ public class RedisStorage implements Storage {
                 redisAPI.evalsha(args).onComplete(shaEv -> {
                     if( shaEv.failed() ){
                         Throwable ex = shaEv.cause();
-                        if (ex.getMessage().startsWith("NOSCRIPT")) {
+                        String message = ex.getMessage();
+                        if (message != null && message.startsWith("NOSCRIPT")) {
                             log.warn("delete script in storage {} couldn't be found, reload it", storageIdentifier, ex);
                             log.warn("amount the script in storage {} got loaded: {}", storageIdentifier, executionCounter);
                             if (executionCounter > 10) {
@@ -1349,6 +1387,12 @@ public class RedisStorage implements Storage {
                             } else {
                                 luaScripts.get(LuaScript.DELETE).loadLuaScript(new Delete(keys, arguments, handler), executionCounter);
                             }
+                            return;
+                        }
+                        if (failDeleteOnEvalshaError()) {
+                            log.error("DELETE request in storage {} failed with message", storageIdentifier,
+                                    exceptionFactory.newException("redisAPI.evalsha() failed", ex));
+                            error(handler, "redisAPI.evalsha() failed");
                             return;
                         }
                     }
@@ -1370,10 +1414,22 @@ public class RedisStorage implements Storage {
                         rejected(handler);
                         return;
                     }
+                    if (LockMode.SILENT.text().equals(result)) {
+                        handler.handle(silentlyLockedDeleteResult());
+                        return;
+                    }
                     handler.handle(new Resource());
                 });
             });
         }
+    }
+
+    /**
+     * The result of a DELETE which deleted nothing because of a {@link LockMode#SILENT} lock of a different owner.
+     * Reported as successful deletion, as it always was.
+     */
+    protected Resource silentlyLockedDeleteResult() {
+        return new Resource();
     }
 
     /**
@@ -1387,41 +1443,64 @@ public class RedisStorage implements Storage {
      */
     public void cleanupRecursive(final Handler<DocumentResource> handler, final long cleanedLastRun, final long maxdel,
                                  final int bulkSize) {
+        cleanupRecursive(expirableSet, (failure, used) -> handler.handle(failure),
+                (cleaned, resToCleanLeft) -> handler.handle(cleanupResult(cleaned, resToCleanLeft)),
+                cleanedLastRun, maxdel, bulkSize);
+    }
+
+    /**
+     * Same as {@link #cleanupRecursive(Handler, long, long, int)}, but cleans up the given expirable set and reports
+     * a successful run to {@code onCleaned} (cleaned resources, expired resources left). On failure,
+     * report the maximum number of keys already removed so other partitions can use the remaining budget.
+     */
+    protected void cleanupRecursive(final String expirableSetKey, final BiConsumer<DocumentResource, Long> onFailure,
+                                    final BiConsumer<Long, Integer> onCleaned, final long cleanedLastRun,
+                                    final long maxdel, final int bulkSize) {
+        // LIMIT is applied inside Lua. Never pass a negative count, which means unlimited in Redis.
+        long remaining = maxdel > cleanedLastRun ? maxdel - cleanedLastRun : 0;
+        long batchSize = Math.min(Math.max(0, bulkSize), remaining);
         List<String> arguments = Arrays.asList(
                 redisResourcesPrefix,
                 redisCollectionsPrefix,
                 redisDeltaResourcesPrefix,
                 redisDeltaEtagsPrefix,
-                expirableSet,
+                expirableSetKey,
                 "0",
                 MAX_EXPIRE_IN_MILLIS,
                 "false",
                 "true",
                 String.valueOf(System.currentTimeMillis()),
-                String.valueOf(bulkSize)
+                String.valueOf(batchSize),
+                redisLockPrefix
         );
-        List<String> args = toPayload(luaScripts.get(LuaScript.CLEANUP).getSha(), 0, Collections.emptyList(), arguments);
+        List<String> keys = cleanupScriptKeys(expirableSetKey);
+        List<String> args = toPayload(luaScripts.get(LuaScript.CLEANUP).getSha(), keys.size(), keys, arguments);
 
         redisProvider.redis().onComplete(ev -> {
             if (ev.failed()) {
                 log.error("Redis: cleanupRecursive failed in storage {}", storageIdentifier, exceptionFactory.newException(
                     "redisProvider.redis() failed", ev.cause()));
+                DocumentResource r = new DocumentResource();
+                r.invalid = r.rejected = r.error = true;
+                r.errorMessage = redisProviderFailMsg;
+                onFailure.accept(r, cleanedLastRun);
                 return;
             }
             var redisAPI = ev.result();
             redisAPI.evalsha(args).onComplete(event -> {
                 if( event.failed() ){
                     Throwable ex = event.cause();
-                    if (ex.getMessage().startsWith("NOSCRIPT")) {
-                        log.warn("the cleanup script in storage {} is not loaded. Load it and exit. The Cleanup will success the next time", storageIdentifier, ex);
+                    if (ex.getMessage() != null && ex.getMessage().startsWith("NOSCRIPT")) {
+                        log.warn("Cleanup script missing in storage {}, reloading for the next cleanup", storageIdentifier, ex);
                         luaScripts.get(LuaScript.CLEANUP).loadLuaScript(new RedisCommandDoNothing(), 0);
-                    }else {
-                        if (log.isInfoEnabled()) log.info("stacktrace", exceptionFactory.newException("redisApi.evalsha() failed", ex));
-                        DocumentResource r = new DocumentResource();
-                        r.invalid = r.rejected = r.error = true;
-                        r.errorMessage = ex.getMessage();
-                        handler.handle(r);
+                    } else {
+                        log.warn("Cleanup script failed in storage {}", storageIdentifier, ex);
                     }
+                    DocumentResource r = new DocumentResource();
+                    r.invalid = r.rejected = r.error = true;
+                    r.errorMessage = ex.getMessage();
+                    // If the reply was lost, the entire batch may already have run.
+                    onFailure.accept(r, cleanedLastRun + batchSize);
                     return;
                 }
 
@@ -1433,16 +1512,16 @@ public class RedisStorage implements Storage {
                 final long cleaned = cleanedLastRun + cleanedThisRun;
                 if (cleanedThisRun != 0 && cleaned < maxdel) {
                     log.trace("RedisStorage cleanup resources call recursive next bulk");
-                    cleanupRecursive(handler, cleaned, maxdel, bulkSize);
+                    cleanupRecursive(expirableSetKey, onFailure, onCleaned, cleaned, maxdel, bulkSize);
                 } else {
-                    redisAPI.zcount(expirableSet, "0", String.valueOf(System.currentTimeMillis())).onComplete(longAsyncResult -> {
+                    redisAPI.zcount(expirableSetKey, "0", String.valueOf(System.currentTimeMillis())).onComplete(longAsyncResult -> {
                         if( longAsyncResult.failed() ){
                             Throwable ex = longAsyncResult.cause();
                             if( log.isInfoEnabled() ) log.info("stacktrace", ex);
                             DocumentResource r = new DocumentResource();
                             r.invalid = r.rejected = r.error = true;
                             r.errorMessage = ex.getMessage();
-                            handler.handle(r);
+                            onFailure.accept(r, cleaned);
                             return;
                         }
                         Long result = longAsyncResult.result().toLong();
@@ -1451,28 +1530,50 @@ public class RedisStorage implements Storage {
                         if (result != null && result.intValue() >= 0) {
                             resToCleanLeft = result.intValue();
                         }
-                        JsonObject retObj = new JsonObject();
-                        retObj.put("cleanedResources", cleaned);
-                        retObj.put("expiredResourcesLeft", resToCleanLeft);
-                        DocumentResource r = new DocumentResource();
-                        byte[] content = decodeBinary(retObj.toString());
-                        r.readStream = new ByteArrayReadStream(content);
-                        r.length = content.length;
-                        r.closeHandler = event1 -> {
-                            // nothing to close
-                        };
-                        handler.handle(r);
+                        onCleaned.accept(cleaned, resToCleanLeft);
                     });
                 }
             });
         });
     }
 
-    private String encodePath(String path) {
+    /**
+     * The keys to declare when executing the cleanup script. {@code cleanup.lua} reads the expirable set from
+     * ARGV and declares no keys.
+     */
+    protected List<String> cleanupScriptKeys(String expirableSetKey) {
+        return Collections.emptyList();
+    }
+
+    /**
+     * Builds the result of a successful cleanup run.
+     */
+    protected DocumentResource cleanupResult(long cleaned, int resToCleanLeft) {
+        JsonObject retObj = new JsonObject();
+        retObj.put("cleanedResources", cleaned);
+        retObj.put("expiredResourcesLeft", resToCleanLeft);
+        DocumentResource r = new DocumentResource();
+        byte[] content = decodeBinary(retObj.toString());
+        r.readStream = new ByteArrayReadStream(content);
+        r.length = content.length;
+        r.closeHandler = event1 -> {
+            // nothing to close
+        };
+        return r;
+    }
+
+    protected String encodePath(String path) {
         if (path.equals("/")) {
             path = "";
         }
         return ResourceNameUtil.replaceColonsAndSemiColons(path).replaceAll("/", ":");
+    }
+
+    /**
+     * The expirable set tracking the resources stored under the given key (as returned by {@link #encodePath(String)}).
+     */
+    protected String expirableSetFor(String key) {
+        return expirableSet;
     }
 
     private String encodeBinary(byte[] bytes) {

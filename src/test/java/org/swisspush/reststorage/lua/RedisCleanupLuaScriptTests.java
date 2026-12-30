@@ -18,6 +18,54 @@ public class RedisCleanupLuaScriptTests extends AbstractLuaScriptTest {
     private static final double MAX_EXPIRE_IN_MILLIS = 99999999999999d;
 
     @Test
+    public void foreignExpiryCannotDeleteAPermanentDocumentOrPartOfTheBatch() {
+        evalScriptPutNoReturn(":team:expired", "due", "1");
+        evalScriptPutNoReturn(":team:live", "permanent", "99999999999999");
+        String foreign = "test-storage:resources:team:live";
+        jedis.zadd(expirableSet, 2, foreign);
+
+        org.junit.Assert.assertThrows(redis.clients.jedis.exceptions.JedisDataException.class,
+                () -> evalScriptCleanup(0, System.currentTimeMillis()));
+        assertThat(jedis.hget(prefixResources + ":team:live", "resource"), equalTo("permanent"));
+        assertThat(jedis.hget(prefixResources + ":team:expired", "resource"), equalTo("due"));
+        assertThat(jedis.zcard(expirableSet), equalTo(2L));
+        assertThat(jedis.zscore(expirableSet, foreign), equalTo(2d));
+    }
+
+    @Test
+    public void cleanupRemovesStaleExpiryWithoutDeletingTheReplacementCollection() {
+        String folder = ":team:folder";
+        evalScriptPutNoReturn(folder, "old", "1");
+        jedis.del(prefixResources + folder);
+        for (String child : new String[]{"a", "b"}) {
+            evalScriptPutNoReturn(folder + ":" + child, child, "99999999999999");
+        }
+
+        assertThat(evalScriptCleanup(0, System.currentTimeMillis(), 1), equalTo(1L));
+        assertThat(jedis.zcard(expirableSet), equalTo(0L));
+        assertThat(jedis.zcard(prefixCollections + folder), equalTo(2L));
+        for (String child : new String[]{"a", "b"}) {
+            assertThat(jedis.hget(prefixResources + folder + ":" + child, "resource"), equalTo(child));
+        }
+        assertThat(evalScriptCleanup(0, System.currentTimeMillis()), equalTo(0L));
+    }
+
+    @Test
+    public void cleanupPreservesTheLockDeadlineAndUnrelatedKeys() {
+        String path = ":project:expired";
+        evalScriptPutNoReturn(path, "expired", "1");
+        jedis.hset(prefixLock + path, "owner", "owner");
+        jedis.pexpire(prefixLock + path, 60000);
+        jedis.set(path, "unrelated");
+        assertThat(evalScriptCleanup(0, System.currentTimeMillis()), equalTo(1L));
+        assertThat(jedis.exists("rest-storage:resources" + path), equalTo(false));
+        assertThat(jedis.hget(prefixLock + path, "owner"), equalTo("owner"));
+        long remaining = jedis.pttl(prefixLock + path);
+        assertThat(remaining > 0 && remaining <= 60000, equalTo(true));
+        assertThat(jedis.get(path), equalTo("unrelated"));
+    }
+
+    @Test
     public void cleanupAllExpiredAmount2() throws InterruptedException {
 
         // ARRANGE
@@ -205,6 +253,7 @@ public class RedisCleanupLuaScriptTests extends AbstractLuaScriptTest {
                         add("true");
                         add(String.valueOf(now));
                         add(String.valueOf(bulkSize));
+                        add(prefixLock);
 
                     }
                 }

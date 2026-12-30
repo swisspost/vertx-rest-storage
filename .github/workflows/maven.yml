@@ -1,10 +1,17 @@
-# This workflow will build a Java project with Maven, and cache/restore any dependencies to improve the workflow execution time
-# For more information see: https://help.github.com/actions/language-and-framework-guides/building-and-testing-java-with-maven
-
 name: Java CI with Maven
 
 on:
   workflow_dispatch:
+    inputs:
+      test_mode:
+        description: Choose one suite or run both Redis modes with migration
+        type: choice
+        default: both
+        options:
+          - both
+          - normal
+          - cluster
+          - migration
   push:
   pull_request:
     branches: [ "master", "develop" ]
@@ -12,6 +19,8 @@ on:
 jobs:
   build_maven:
     runs-on: ubuntu-latest
+    env:
+      TEST_MODE: ${{ inputs.test_mode || 'both' }}
 
     steps:
       - uses: actions/checkout@v3
@@ -26,26 +35,49 @@ jobs:
           gpg-private-key: ${{ secrets.CI_GPG_PRIVATE_KEY }} # Value of the GPG private key to import
           gpg-passphrase: CI_GPG_PASSPHRASE # env variable for GPG private key passphrase
 
-      - name: Start Redis
-        uses: supercharge/redis-github-action@1.4.0
-        with:
-          redis-version: 4
-
       - name: Set Git user
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Install, unit test, integration test
-        run: mvn install -Dmaven.javadoc.skip=true -B -V
-        
+      - name: Build and compile tests
+        id: build
+        run: mvn -B -V install -DskipTests -Dmaven.javadoc.skip=true
+
+      - name: Start Redis
+        id: redis
+        if: env.TEST_MODE != 'migration'
+        uses: supercharge/redis-github-action@1.8.1
+        with:
+          redis-version: 7
+
+      # initialize attaches JaCoCo to each Surefire run using the compiled classes above.
+      - name: Test normal mode (redis)
+        if: env.TEST_MODE == 'both' || env.TEST_MODE == 'normal'
+        run: mvn -B initialize surefire:test@default-test
+
+      - name: Test cluster mode (rediscluster)
+        # Report both results even when the normal suite fails.
+        if: ${{ !cancelled() && steps.redis.outcome == 'success' && (env.TEST_MODE == 'both' || env.TEST_MODE == 'cluster') }}
+        run: mvn -B initialize surefire:test@cluster-tests -Dreststorage.test.requireDocker=true
+
+      - name: Cluster migration test
+        # Testcontainers starts a dedicated source and cluster, independent of the shared Redis service.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (env.TEST_MODE == 'both' || env.TEST_MODE == 'migration') }}
+        run: mvn -B initialize surefire:test@cluster-migration-tests -Dreststorage.test.requireDocker=true
+
+      - name: Generate combined coverage
+        if: env.TEST_MODE == 'both'
+        run: mvn -B jacoco:report@post-unit-test
+
       - name: Upload coverage reports to Codecov
+        if: env.TEST_MODE == 'both'
         uses: codecov/codecov-action@v3
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
 
       - name: Release to maven central
-        if: github.ref_name == 'master' && github.event_name != 'pull_request' && github.repository == 'swisspost/vertx-rest-storage'
+        if: env.TEST_MODE == 'both' && github.ref_name == 'master' && github.event_name != 'pull_request' && github.repository == 'swisspost/vertx-rest-storage'
         run: |
           curl -s https://get.sdkman.io | bash
           source "$HOME/.sdkman/bin/sdkman-init.sh"

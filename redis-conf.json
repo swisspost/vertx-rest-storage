@@ -1,6 +1,5 @@
 {
-        "storage": "redis",
-        "redisConfig" : {
-                      "address": "redis-client"
-        }
+  "storageType": "redis",
+  "redisHosts": ["redis-client"],
+  "redisPorts": [6379]
 }

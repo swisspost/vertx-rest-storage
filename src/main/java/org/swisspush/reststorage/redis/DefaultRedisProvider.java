@@ -5,6 +5,7 @@ import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.redis.client.Redis;
 import io.vertx.redis.client.RedisAPI;
+import io.vertx.redis.client.RedisClientType;
 import io.vertx.redis.client.RedisConnection;
 import io.vertx.redis.client.RedisOptions;
 import org.slf4j.Logger;
@@ -57,10 +58,40 @@ public class DefaultRedisProvider implements RedisProvider {
         maybeInitRedisReadyProvider();
     }
 
+    /** A separately closeable connection for node-local commands such as INFO on a cluster primary. */
+    public DefaultRedisProvider forPrimary(String host, int port) {
+        ModuleConfiguration direct = ModuleConfiguration.fromJsonObject(configuration.asJsonObject())
+                .redisClientType(RedisClientType.STANDALONE).redisHost(host).redisPort(port)
+                .redisReadyCheckIntervalMs(-1).redisReconnectAttempts(0);
+        return new DefaultRedisProvider(vertx, direct, exceptionFactory);
+    }
+
     private void maybeInitRedisReadyProvider() {
         if (configuration.getRedisReadyCheckIntervalMs() > 0) {
             this.readyProvider = new DefaultRedisReadyProvider(vertx, configuration.getRedisReadyCheckIntervalMs());
         }
+    }
+
+    /**
+     * Closes the current connection (if any) and stops pending automatic reconnects. A later {@link #redis()} call
+     * connects again.
+     */
+    public Future<Void> close() {
+        Redis toClose;
+        synchronized (this) {
+            if (reconnectTimer != null) {
+                vertx.cancelTimer(reconnectTimer);
+                reconnectTimer = null;
+            }
+            reconnecting = false;
+            deferredRetry = -1;
+            // Clearing client first makes connectionLost() ignore the close events of this connection.
+            client = null;
+            redisAPI = null;
+            toClose = redis;
+            redis = null;
+        }
+        return toClose == null ? Future.succeededFuture() : toClose.close();
     }
 
     @Override

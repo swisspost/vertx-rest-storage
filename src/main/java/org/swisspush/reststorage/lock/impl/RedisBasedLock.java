@@ -31,18 +31,30 @@ public class RedisBasedLock implements Lock {
     private final Logger log = LoggerFactory.getLogger(RedisBasedLock.class);
 
     public static final String STORAGE_PREFIX = "rest-storage-lock:";
+    /** Key prefix of the locks of {@code RedisClusterStorage} ({@code storageType: "rediscluster"}). */
+    public static final String CLUSTER_STORAGE_PREFIX = "rest-storage:cluster:lock:";
     private static final String[] EMPTY_STRING_ARRAY = new String[0];
 
     private final LuaScriptState releaseLockLuaScriptState;
     private final RedisProvider redisProvider;
     private final RestStorageExceptionFactory exceptionFactory;
+    private final String keyPrefix;
 
     public RedisBasedLock(
         RedisProvider redisProvider,
         RestStorageExceptionFactory exceptionFactory
     ) {
+        this(redisProvider, exceptionFactory, STORAGE_PREFIX);
+    }
+
+    public RedisBasedLock(
+        RedisProvider redisProvider,
+        RestStorageExceptionFactory exceptionFactory,
+        String keyPrefix
+    ) {
         this.redisProvider = redisProvider;
         this.exceptionFactory = exceptionFactory;
+        this.keyPrefix = keyPrefix;
         this.releaseLockLuaScriptState = new LuaScriptState(
             LockLuaScripts.LOCK_RELEASE, redisProvider, exceptionFactory, false);
     }
@@ -101,6 +113,6 @@ public class RedisBasedLock implements Lock {
     }
 
     private String buildLockKey(String lock) {
-        return STORAGE_PREFIX + lock;
+        return keyPrefix + lock;
     }
 }

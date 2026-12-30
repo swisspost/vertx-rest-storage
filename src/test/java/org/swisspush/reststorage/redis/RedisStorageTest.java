@@ -153,6 +153,22 @@ public class RedisStorageTest {
     }
 
     @Test
+    public void plainListingTreatsCustomResourcePrefixAsLiteral(TestContext context) {
+        Async async = context.async();
+        ModuleConfiguration config = new ModuleConfiguration().resourcesPrefix("tenant[1]*?:resources");
+        RedisStorage plain = new RedisStorage(mock(Vertx.class), config, redisProvider, exceptionFactory);
+        stubScan("0", "tenant\\[1\\]\\*\\?:resources:team:*", "10",
+                scanResponse("0", "tenant[1]*?:resources:team:item"));
+        stubZmscoreAllActive();
+
+        plain.list("/team", 10, null, 0, result -> {
+            context.assertFalse(result.error, result.errorMessage);
+            context.assertEquals(List.of("/team/item"), result.paths);
+            async.complete();
+        });
+    }
+
+    @Test
     public void testStorageListReturnsNestedFileNamesAsDocumentPaths(TestContext testContext) {
         Async async = testContext.async();
 

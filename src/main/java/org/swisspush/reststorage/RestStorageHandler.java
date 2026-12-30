@@ -125,6 +125,11 @@ public class RestStorageHandler implements Handler<HttpServerRequest> {
         storage.cleanup(documentResource -> {
             log.trace("RestStorageHandler cleanup");
             var rsp = ctx.response();
+            if (documentResource.error) {
+                respondWith(rsp, StatusCode.INTERNAL_SERVER_ERROR, documentResource.errorMessage != null
+                        ? documentResource.errorMessage : StatusCode.INTERNAL_SERVER_ERROR.getStatusMessage());
+                return;
+            }
             rsp.headers().add(CONTENT_LENGTH.getName(), "" + documentResource.length);
             rsp.headers().add(CONTENT_TYPE.getName(), "application/json; charset=utf-8");
             rsp.setStatusCode(StatusCode.OK.getStatusCode());

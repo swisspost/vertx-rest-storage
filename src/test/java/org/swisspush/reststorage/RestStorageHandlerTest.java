@@ -468,6 +468,27 @@ public class RestStorageHandlerTest {
     }
 
     @Test
+    public void testCleanupFailureIsRespondedAsServerError(TestContext testContext) {
+        ModuleConfiguration config = new ModuleConfiguration().prefix("/");
+        restStorageHandler = new RestStorageHandler(vertx, log, storage, newRestStorageWastefulExceptionFactory(), config);
+        when(request.method()).thenReturn(HttpMethod.POST);
+        when(request.uri()).thenReturn("/_cleanup");
+        when(request.path()).thenReturn("/_cleanup");
+        doAnswer(invocation -> {
+            DocumentResource failed = new DocumentResource();
+            failed.error = true;
+            failed.errorMessage = "redis down";
+            ((Handler<DocumentResource>) invocation.getArguments()[0]).handle(failed);
+            return null;
+        }).when(storage).cleanup(Matchers.any(), Matchers.any());
+
+        restStorageHandler.handle(request);
+
+        verify(response, times(1)).setStatusCode(eq(StatusCode.INTERNAL_SERVER_ERROR.getStatusCode()));
+        verify(response, times(1)).end(eq("redis down"));
+    }
+
+    @Test
     public void testPUTWithInvalidImportanceLevelHeader(TestContext testContext) {
         ModuleConfiguration config = new ModuleConfiguration().prefix("/").rejectStorageWriteOnLowMemory(true);
         restStorageHandler = new RestStorageHandler(vertx, log, storage, newRestStorageWastefulExceptionFactory(), config);

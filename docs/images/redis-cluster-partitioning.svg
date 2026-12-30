@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 894" role="img" aria-labelledby="title description">
+  <title id="title">Redis Cluster key partitioning and migration</title>
+  <desc id="description">The first segment of /project/server/test groups the cluster keys in slot 5904.
+    Plain storage with a CLUSTER client fails at startup. A migration can copy keys in place on a
+    single primary owning all slots, or from standalone Redis to a cluster with multiple primaries.
+    A dry run makes no writes. Check capacity on every target primary. Stop every old writer
+    before setting clusterMigrationSourceStopped to true. One instance copies while the others wait.
+    The original keys keep their expiration times and receive no later cluster changes.</desc>
+  <style>
+    text { font-family: "Segoe UI", Arial, sans-serif; font-size: 16px; fill: #1c3147; }
+    .heading { font-size: 27px; font-weight: 700; letter-spacing: -0.5px; }
+    .section { font-size: 19px; font-weight: 700; }
+    .small { font-size: 15px; fill: #415872; }
+    .mono, .key, .config { font-family: Consolas, "Liberation Mono", monospace; }
+    .key { font-size: 15px; }
+    .config { font-size: 16px; }
+    .strong { font-weight: 700; }
+    .tag { fill: #00685c; font-weight: 700; }
+    .accent { fill: #195797; font-weight: 700; }
+    .warning { fill: #873b0b; }
+    .line { fill: none; stroke: #cbd7e3; }
+    .arrow { fill: none; stroke: #7288a0; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+
+  <rect width="1040" height="894" fill="#fff"/>
+
+  <!-- Follow the first path segment from the HTTP request to its Redis slot. -->
+  <text class="heading" x="28" y="41">Redis Cluster key partitioning</text>
+  <text class="small" x="29" y="72">The first path segment groups all six cluster keys in one slot for Lua.</text>
+  <g transform="translate(562 26)">
+    <rect width="205" height="36" rx="6" fill="#f1f5f9"/>
+    <text class="mono" x="102" y="23" text-anchor="middle">/<tspan class="tag">project</tspan>/server/test</text>
+    <path class="arrow" d="M214 18h17m-5-5 5 5-5 5"/>
+    <rect x="240" width="104" height="36" rx="6" fill="#dcf5ec"/>
+    <text class="mono tag" x="292" y="23" text-anchor="middle">{project}</text>
+    <path class="arrow" d="M353 18h17m-5-5 5 5-5 5"/>
+    <text class="strong" x="381" y="23">Slot 5904</text>
+  </g>
+
+  <!-- Default prefixes. The source client reads one primary, including for an in-place copy. -->
+  <g id="plain-layout">
+    <rect x="28" y="96" width="418" height="235" rx="9" fill="#f6f8fb" stroke="#cbd7e3"/>
+    <text class="small strong" x="426" y="122" text-anchor="end">Source</text>
+    <text class="config" x="46" y="122">storageType = <tspan class="strong">redis</tspan></text>
+    <text class="config" x="46" y="145">redisClientType = <tspan class="strong">STANDALONE</tspan></text>
+    <path class="line" d="M28 160h418"/>
+    <text class="key" x="46" y="184">rest-storage:resources:project:server:test</text>
+    <text class="key" x="46" y="210">rest-storage:collections:project:server</text>
+    <text class="key" x="46" y="236">rest-storage:locks:project:server:test</text>
+    <text class="key" x="46" y="262">rest-storage:expirable</text>
+    <text class="key" x="46" y="288">delta:resources:project:server:test</text>
+    <text class="key" x="46" y="314">delta:etags:project:server:test</text>
+  </g>
+  <path class="arrow" d="M457 179h20m-5-5 5 5-5 5 M457 205h20m-5-5 5 5-5 5
+    M457 231h20m-5-5 5 5-5 5 M457 257h20m-5-5 5 5-5 5
+    M457 283h20m-5-5 5 5-5 5 M457 309h20m-5-5 5 5-5 5"/>
+  <g id="cluster-layout">
+    <rect x="488" y="96" width="524" height="235" rx="9" fill="#f0faf7" stroke="#9fcebf"/>
+    <text class="tag" x="992" y="122" text-anchor="end">Target</text>
+    <text class="config" x="506" y="122">storageType = <tspan class="tag">rediscluster</tspan></text>
+    <text class="config" x="506" y="145">redisClientType = <tspan class="tag">CLUSTER</tspan></text>
+    <path d="M488 160h524" stroke="#b0d9cc"/>
+    <text class="key" x="506" y="184">rest-storage:cluster:resources:<tspan class="tag">{project}</tspan>:server:test</text>
+    <text class="key" x="506" y="210">rest-storage:cluster:collections:<tspan class="tag">{project}</tspan>:server</text>
+    <text class="key" x="506" y="236">rest-storage:cluster:locks:<tspan class="tag">{project}</tspan>:server:test</text>
+    <text class="key" x="506" y="262">rest-storage:cluster:expirable:<tspan class="tag">{project}</tspan></text>
+    <text class="key" x="506" y="288">delta:cluster:resources:<tspan class="tag">{project}</tspan>:server:test</text>
+    <text class="key" x="506" y="314">delta:cluster:etags:<tspan class="tag">{project}</tspan>:server:test</text>
+  </g>
+
+  <g id="startup-validation">
+    <rect x="28" y="344" width="984" height="42" rx="7" fill="#fff4e3"/>
+    <path d="M52 354l12 21H40z" fill="#a7490d" stroke="#a7490d" stroke-linejoin="round" stroke-width="2"/>
+    <path d="M52 361v6m0 4v.4" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>
+    <text class="warning" x="77" y="371"><tspan class="mono strong">storageType=redis</tspan> with <tspan class="mono strong">redisClientType=CLUSTER</tspan> throws <tspan class="mono">IllegalArgumentException</tspan> at startup before connecting.</text>
+  </g>
+
+  <!-- The ranges below illustrate one possible allocation across three primaries. -->
+  <g id="single-node">
+    <text class="section" x="28" y="424">Single-node cluster</text>
+    <text class="small" x="28" y="449">Copy in place on the same primary.</text>
+    <rect x="28" y="465" width="308" height="104" rx="8" fill="#eff5fc" stroke="#bbd1eb"/>
+    <g text-anchor="middle">
+      <text class="accent" x="182" y="492">One primary</text>
+      <text class="mono" x="182" y="520">Slots 0–16383</text>
+      <text class="small" x="182" y="547">Both layouts share this node.</text>
+    </g>
+  </g>
+  <g id="multi-node">
+    <text class="section" x="364" y="424">Standalone Redis to a multi-node cluster</text>
+    <text class="small" x="364" y="449">The cluster client routes each key to its slot owner. This example uses three primaries.</text>
+    <rect x="364" y="465" width="648" height="104" rx="8" fill="#eff5fc" stroke="#bbd1eb"/>
+    <rect x="580" y="465" width="216" height="104" fill="#e2f6ee" stroke="#9fcebf"/>
+    <g text-anchor="middle">
+      <text class="accent" x="472" y="492">Primary A</text>
+      <text class="mono" x="472" y="520">Slots 0–5460</text>
+      <text class="key" x="472" y="547">{orders} → 105</text>
+      <text class="tag" x="688" y="492">Primary B</text>
+      <text class="mono" x="688" y="520">Slots 5461–10922</text>
+      <text class="key tag" x="688" y="547">{project} → 5904</text>
+      <text class="accent" x="904" y="492">Primary C</text>
+      <text class="mono" x="904" y="520">Slots 10923–16383</text>
+      <text class="key" x="904" y="547">{invoices} → 13262</text>
+    </g>
+  </g>
+
+  <text class="small" x="28" y="598">Cluster writes use <tspan class="mono">put-cluster.lua</tspan> and <tspan class="mono">del-cluster.lua</tspan>. Cleanup runs <tspan class="mono">cleanup-cluster.lua</tspan> per partition.</text>
+  <text class="small" x="28" y="621">Root operations and cleanup find partitions through the registry <tspan class="mono">rest-storage:cluster:locks-partitions</tspan>.</text>
+  <path class="line" d="M28 642h984"/>
+
+  <g id="migration">
+    <text class="section" x="28" y="675">Migration at startup</text>
+    <text class="small" x="244" y="675"><tspan class="mono">clusterMigrationSource</tspan> reads one primary. A rolling update cannot stop old writers.</text>
+    <text class="strong" x="28" y="711">Dry run</text>
+    <text x="144" y="711">Set <tspan class="mono">clusterMigrationDryRun=true</tspan>. Check counts, <tspan class="mono">memory.safeToMigrate</tspan> and <tspan class="mono">elapsedMs</tspan>.</text>
+    <text class="strong" x="28" y="746">Capacity</text>
+    <text x="144" y="746">Each target primary needs <tspan class="mono">noeviction</tspan>. For <tspan class="mono">maxmemory=0</tspan>, set <tspan class="mono">clusterMigrationMemoryBudgetBytes</tspan>.</text>
+    <text class="strong" x="28" y="781">Full stop</text>
+    <text x="144" y="781">Stop all writers and cleanup jobs. Replace the dry-run flag with <tspan class="mono">clusterMigrationSourceStopped=true</tspan>.</text>
+    <text class="strong" x="28" y="816">Copy</text>
+    <text x="144" y="816">One instance copies while peers wait. Keep <tspan class="mono">:done</tspan> and <tspan class="mono">rest-storage:migration:layouts</tspan> across restarts.</text>
+    <text class="strong" x="28" y="851">Rollback</text>
+    <text x="144" y="851">Stop cluster writes. Reconcile changes before using the original keys. Their expiration times still apply.</text>
+  </g>
+</svg>

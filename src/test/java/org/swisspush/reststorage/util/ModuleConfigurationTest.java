@@ -1,13 +1,17 @@
 package org.swisspush.reststorage.util;
 
+import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.ext.unit.TestContext;
 import io.vertx.ext.unit.junit.VertxUnitRunner;
+import io.vertx.redis.client.RedisClientType;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Map;
 
 import static org.swisspush.reststorage.util.ModuleConfiguration.StorageType;
 import static org.swisspush.reststorage.util.ModuleConfiguration.fromJsonObject;
@@ -64,6 +68,185 @@ public class ModuleConfigurationTest {
         testContext.assertFalse(config.isReturn200onDeleteNonExisting());
         testContext.assertEquals(config.getMaxRedisWaitingHandlers(), 2048);
         testContext.assertEquals(config.getMaxStorageExpandSubresources(), 1000);
+    }
+
+    @Test
+    public void testRedisClusterStorageTypeOverride(TestContext testContext) {
+        ModuleConfiguration config = new ModuleConfiguration()
+                .storageType(StorageType.rediscluster);
+
+        // go through JSON encode/decode
+        String json = config.asJsonObject().encodePrettily();
+        testContext.assertEquals(new JsonObject(json).getString("storageType"), "rediscluster");
+
+        config = ModuleConfiguration.fromJsonObject(new JsonObject(json));
+        testContext.assertEquals(config.getStorageType(), StorageType.rediscluster);
+    }
+
+    @Test
+    public void supportedRedisClientTypesRemainValid() {
+        for (RedisClientType client : Arrays.asList(RedisClientType.STANDALONE, RedisClientType.SENTINEL)) {
+            new ModuleConfiguration().storageType(StorageType.redis).redisClientType(client).validateRedisClientType();
+            new ModuleConfiguration().storageType(StorageType.rediscluster).redisClientType(client).validateRedisClientType();
+        }
+        new ModuleConfiguration().redisClientType(RedisClientType.CLUSTER)
+                .storageType(StorageType.rediscluster).validateRedisClientType();
+    }
+
+    @Test
+    public void testNumericStorageTypeKeepsItsMeaning(TestContext testContext) {
+        testContext.assertEquals(fromJsonObject(new JsonObject().put("storageType", 1)).getStorageType(), StorageType.redis);
+        testContext.assertEquals(fromJsonObject(new JsonObject().put("storageType", 2)).getStorageType(), StorageType.s3);
+    }
+
+    @Test
+    public void testClusterMigrationSourceIsNullIfNotConfigured(TestContext testContext) {
+        testContext.assertNull(new ModuleConfiguration().toClusterMigrationSourceConfiguration());
+    }
+
+    @Test
+    public void fullStopConfirmationIsExplicitAndOnlyAppliesToTheTarget(TestContext context) {
+        ModuleConfiguration config = new ModuleConfiguration().clusterMigrationSource(Map.of());
+        context.assertFalse(config.isClusterMigrationSourceStopped());
+        context.assertFalse(config.asJsonObject().containsKey("clusterMigrationSourceStopped"));
+        config = fromJsonObject(config.clusterMigrationSourceStopped(true).asJsonObject());
+        context.assertTrue(config.isClusterMigrationSourceStopped());
+        context.assertFalse(config.toNonClusterKeyLayoutConfiguration().isClusterMigrationSourceStopped());
+        context.assertFalse(config.toClusterMigrationSourceConfiguration().isClusterMigrationSourceStopped());
+        for (Object ambiguous : Arrays.asList(1, "true")) {
+            org.junit.Assert.assertThrows(IllegalArgumentException.class, () ->
+                    fromJsonObject(new JsonObject().put("clusterMigrationSourceStopped", ambiguous)));
+        }
+    }
+
+    @Test
+    public void clusterMigrationDryRunIsOptInAndOnlyAppliesToTheTarget(TestContext context) {
+        ModuleConfiguration defaults = new ModuleConfiguration();
+        context.assertFalse(defaults.isClusterMigrationDryRun());
+        context.assertFalse(defaults.asJsonObject().containsKey("clusterMigrationDryRun"));
+
+        ModuleConfiguration config = fromJsonObject(new JsonObject().put("storageType", "rediscluster")
+                .put("clusterMigrationSource", new JsonObject().put("redisHost", "source"))
+                .put("clusterMigrationDryRun", true));
+        context.assertTrue(config.isClusterMigrationDryRun());
+        context.assertTrue(fromJsonObject(config.asJsonObject()).isClusterMigrationDryRun());
+        context.assertFalse(config.toClusterMigrationSourceConfiguration().isClusterMigrationDryRun());
+        context.assertFalse(config.toNonClusterKeyLayoutConfiguration().isClusterMigrationDryRun());
+        context.assertFalse(config.clusterMigrationDryRun(false).isClusterMigrationDryRun());
+    }
+
+    @Test
+    public void migrationMemorySettingsRoundTripOnlyOnTheTarget(TestContext context) {
+        JsonObject settings = new JsonObject().put("clusterMigrationMaxMemoryUsagePercent", 75)
+                .put("clusterMigrationMemorySafetyMarginPercent", 35).put("clusterMigrationMaxBatchBytes", 8192L)
+                .put("clusterMigrationMemoryBudgetBytes", 8_589_934_592L);
+        ModuleConfiguration target = fromJsonObject(settings.copy().put("clusterMigrationSource", new JsonObject()));
+        ModuleConfiguration roundTrip = fromJsonObject(target.asJsonObject());
+        context.assertEquals(75, roundTrip.getClusterMigrationMaxMemoryUsagePercent());
+        context.assertEquals(35, roundTrip.getClusterMigrationMemorySafetyMarginPercent());
+        context.assertEquals(8192L, roundTrip.getClusterMigrationMaxBatchBytes());
+        context.assertEquals(8_589_934_592L, roundTrip.getClusterMigrationMemoryBudgetBytes());
+        for (String name : settings.fieldNames()) {
+            context.assertFalse(new ModuleConfiguration().asJsonObject().containsKey(name));
+            context.assertFalse(target.toClusterMigrationSourceConfiguration().asJsonObject().containsKey(name));
+            context.assertFalse(target.toNonClusterKeyLayoutConfiguration().asJsonObject().containsKey(name));
+        }
+    }
+
+    @Test
+    public void testClusterMigrationSourceOverridesConnectionAndInheritsTheRest(TestContext testContext) {
+        JsonObject json = new JsonObject()
+                .put("storageType", "rediscluster")
+                .put("redisClientType", "CLUSTER")
+                .put("redisHosts", new JsonArray().add("cluster-node"))
+                .put("redisPorts", new JsonArray().add(7000))
+                .put("redisPassword", "secret")
+                .put("redisReadyCheckIntervalMs", 1000)
+                .put("resourcesPrefix", "my-resources")
+                .put("clusterMigrationSource", new JsonObject().put("redisHost", "old-redis").put("redisPort", 6380));
+
+        // go through JSON decode, as RestStorageMod does
+        ModuleConfiguration target = fromJsonObject(json);
+        ModuleConfiguration source = target.toClusterMigrationSourceConfiguration();
+
+        testContext.assertEquals(Collections.singletonList("old-redis"), source.getRedisHosts());
+        testContext.assertEquals(Collections.singletonList(6380), source.getRedisPorts());
+        testContext.assertEquals(RedisClientType.STANDALONE, source.getRedisClientType());
+        testContext.assertEquals(0, source.getRedisReconnectAttempts(), "the source must not be reconnected forever");
+        testContext.assertEquals(-1, source.getRedisReadyCheckIntervalMs(), "no periodic ready check for the source");
+        testContext.assertEquals("secret", source.getRedisPassword());
+        testContext.assertEquals("my-resources", source.getResourcesPrefix());
+        testContext.assertEquals("rest-storage:collections", source.getCollectionsPrefix(),
+                "the source uses the non-cluster default prefixes");
+        testContext.assertEquals("delta:etags", source.getDeltaEtagsPrefix());
+        testContext.assertNull(source.getClusterMigrationSource());
+        // the target itself is left unchanged
+        testContext.assertEquals(Collections.singletonList("cluster-node"), target.getRedisHosts());
+        testContext.assertEquals(RedisClientType.CLUSTER, target.getRedisClientType());
+        testContext.assertEquals("rest-storage:cluster:collections", target.getCollectionsPrefix());
+    }
+
+    @Test
+    public void testToStringMasksCredentialsWithoutChangingDeploymentConfiguration(TestContext testContext) {
+        ModuleConfiguration config = fromJsonObject(new JsonObject()
+                .put("redisPassword", "target-pwd").put("redisAuth", "target-auth")
+                .put("httpRequestHandlerPassword", "http-pwd").put("s3SecretAccessKey", "s3-secret")
+                .put("clusterMigrationSource", new JsonObject().put("redisHost", "old-redis")
+                        .put("redisPassword", "s3cr3t").put("redisAuth", "legacy-secret")));
+
+        JsonObject before = config.asJsonObject().copy();
+        String logged = config.toString();
+
+        testContext.assertFalse(logged.contains("target-pwd"));
+        testContext.assertFalse(logged.contains("target-auth"));
+        testContext.assertFalse(logged.contains("http-pwd"));
+        testContext.assertFalse(logged.contains("s3-secret"));
+        testContext.assertFalse(logged.contains("s3cr3t"), logged);
+        testContext.assertFalse(logged.contains("legacy-secret"), logged);
+        testContext.assertTrue(logged.contains("old-redis"), logged);
+        testContext.assertEquals(before, config.asJsonObject());
+        testContext.assertEquals("target-pwd", config.getRedisPassword());
+        testContext.assertEquals("s3cr3t", config.toClusterMigrationSourceConfiguration().getRedisPassword());
+    }
+
+    @Test
+    public void testRedisClusterUsesOwnDefaultKeyPrefixes(TestContext testContext) {
+        ModuleConfiguration config = new ModuleConfiguration().storageType(StorageType.rediscluster);
+        testContext.assertEquals("rest-storage:cluster:expirable", config.getExpirablePrefix());
+        testContext.assertEquals("rest-storage:cluster:resources", config.getResourcesPrefix());
+        testContext.assertEquals("rest-storage:cluster:collections", config.getCollectionsPrefix());
+        testContext.assertEquals("rest-storage:cluster:locks", config.getLockPrefix());
+        testContext.assertEquals("delta:cluster:resources", config.getDeltaResourcesPrefix());
+        testContext.assertEquals("delta:cluster:etags", config.getDeltaEtagsPrefix());
+
+        // explicitly configured prefixes are kept
+        testContext.assertEquals("my-locks", config.lockPrefix("my-locks").getLockPrefix());
+
+        // the non-cluster key layout falls back to the non-cluster defaults, also after a JSON round trip
+        ModuleConfiguration nonCluster = fromJsonObject(config.asJsonObject()).toNonClusterKeyLayoutConfiguration();
+        testContext.assertEquals("rest-storage:expirable", nonCluster.getExpirablePrefix());
+        testContext.assertEquals("rest-storage:resources", nonCluster.getResourcesPrefix());
+        testContext.assertEquals("rest-storage:collections", nonCluster.getCollectionsPrefix());
+        testContext.assertEquals("delta:resources", nonCluster.getDeltaResourcesPrefix());
+        testContext.assertEquals("delta:etags", nonCluster.getDeltaEtagsPrefix());
+        testContext.assertEquals("my-locks", nonCluster.getLockPrefix());
+    }
+
+    @Test
+    public void testClusterMigrationSourceTakesRedisHostsAndExplicitClientType(TestContext testContext) {
+        Map<String, Object> sourceSettings = new HashMap<>();
+        sourceSettings.put("redisHosts", Arrays.asList("sentinel-1", "sentinel-2"));
+        sourceSettings.put("redisPorts", Arrays.asList(26379, 26380));
+        sourceSettings.put("redisClientType", "SENTINEL");
+
+        ModuleConfiguration source = new ModuleConfiguration()
+                .storageType(StorageType.rediscluster)
+                .clusterMigrationSource(sourceSettings)
+                .toClusterMigrationSourceConfiguration();
+
+        testContext.assertEquals(Arrays.asList("sentinel-1", "sentinel-2"), source.getRedisHosts());
+        testContext.assertEquals(Arrays.asList(26379, 26380), source.getRedisPorts());
+        testContext.assertEquals(RedisClientType.SENTINEL, source.getRedisClientType());
     }
 
     @Test

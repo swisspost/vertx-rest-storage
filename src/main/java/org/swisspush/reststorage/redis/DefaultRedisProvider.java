@@ -5,6 +5,7 @@ import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.redis.client.Redis;
 import io.vertx.redis.client.RedisAPI;
+import io.vertx.redis.client.RedisClientType;
 import io.vertx.redis.client.RedisConnection;
 import io.vertx.redis.client.RedisOptions;
 import org.slf4j.Logger;
@@ -57,10 +58,47 @@ public class DefaultRedisProvider implements RedisProvider {
         maybeInitRedisReadyProvider();
     }
 
+    /** A separately closeable connection for node-local commands such as INFO on a cluster primary. */
+    public DefaultRedisProvider forPrimary(String host, int port) {
+        ModuleConfiguration direct = ModuleConfiguration.fromJsonObject(configuration.asJsonObject())
+                .redisClientType(RedisClientType.STANDALONE).redisHost(host).redisPort(port)
+                .redisReadyCheckIntervalMs(-1).redisReconnectAttempts(0);
+        return new DefaultRedisProvider(vertx, direct, exceptionFactory);
+    }
+
     private void maybeInitRedisReadyProvider() {
         if (configuration.getRedisReadyCheckIntervalMs() > 0) {
             this.readyProvider = new DefaultRedisReadyProvider(vertx, configuration.getRedisReadyCheckIntervalMs());
         }
+    }
+
+    /**
+     * Closes the current connection (if any) and stops pending automatic reconnects. A later {@link #redis()} call
+     * connects again.
+     */
+    public Future<Void> close() {
+        Redis toClose;
+        Promise<RedisAPI> pending;
+        synchronized (this) {
+            if (reconnectTimer != null) {
+                vertx.cancelTimer(reconnectTimer);
+                reconnectTimer = null;
+            }
+            reconnecting = false;
+            deferredRetry = -1;
+            // Detach this attempt before closing its client. A new caller must get a fresh attempt.
+            pending = connectPromise;
+            connectPromise = null;
+            // Clearing client first makes connectionLost() ignore the close events of this connection.
+            client = null;
+            redisAPI = null;
+            toClose = redis;
+            redis = null;
+        }
+        if (pending != null) {
+            pending.tryFail("Redis provider closed during connection");
+        }
+        return toClose == null ? Future.succeededFuture() : toClose.close();
     }
 
     @Override
@@ -160,11 +198,19 @@ public class DefaultRedisProvider implements RedisProvider {
         }
 
         createConnectStrings().forEach(redisOptions::addConnectionString);
-        redis = Redis.createClient(vertx, redisOptions);
+        redis = createClient(redisOptions);
 
         redis.connect().onComplete(ev -> {
             RedisAPI connected = null;
             synchronized (DefaultRedisProvider.this) {
+                // close() may have detached this promise and a later redis() may already be
+                // connecting. Neither a late success nor a late failure owns the new client.
+                if (connectPromise != promise) {
+                    if (ev.succeeded()) {
+                        ev.result().close();
+                    }
+                    return;
+                }
                 if (ev.succeeded()) {
                     connectPromise = null;
                     RedisConnection conn = ev.result();
@@ -195,6 +241,10 @@ public class DefaultRedisProvider implements RedisProvider {
                 promise.fail(exceptionFactory.newException("redis.connect() failed", ev.cause()));
             }
         });
+    }
+
+    Redis createClient(RedisOptions options) {
+        return Redis.createClient(vertx, options);
     }
 
     private synchronized void connectFailed(int retry) {
@@ -275,12 +325,10 @@ public class DefaultRedisProvider implements RedisProvider {
                 if (!reconnectEnabled() || client != null) {
                     return;
                 }
-                if (connectPromise != null) {
-                    deferredRetry = retry;
-                    return;
-                }
+                // Claim the attempt under the same lock as the timer check. Otherwise close()
+                // could cancel reconnects between clearing the timer and starting the connection.
+                connectToRedis(retry);
             }
-            connectToRedis(retry);
         });
     }
 }

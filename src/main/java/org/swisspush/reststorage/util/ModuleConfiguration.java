@@ -1,13 +1,17 @@
 package org.swisspush.reststorage.util;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import io.vertx.redis.client.RedisClientType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -20,10 +24,36 @@ public class ModuleConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(ModuleConfiguration.class);
     public enum StorageType {
-        filesystem, redis, s3
+        // new values go to the end: the ordinal is accepted as numeric configuration value
+        filesystem, redis, s3, rediscluster
     }
 
     private static final String DEFAULT_HOSTNAME_VERIFICATION_ALGORITHM = "";
+
+    /*
+     * Default Redis key prefixes. storageType rediscluster uses its own key namespace, so its keys never mix with
+     * the ones of storageType redis (e.g. when switching the key layout of a single Redis).
+     */
+    private static final String EXPIRABLE_PREFIX = "expirablePrefix";
+    private static final String RESOURCES_PREFIX = "resourcesPrefix";
+    private static final String COLLECTIONS_PREFIX = "collectionsPrefix";
+    private static final String DELTA_RESOURCES_PREFIX = "deltaResourcesPrefix";
+    private static final String DELTA_ETAGS_PREFIX = "deltaEtagsPrefix";
+    private static final String LOCK_PREFIX = "lockPrefix";
+    private static final Map<String, String> DEFAULT_PREFIXES = Map.of(
+            EXPIRABLE_PREFIX, "rest-storage:expirable",
+            RESOURCES_PREFIX, "rest-storage:resources",
+            COLLECTIONS_PREFIX, "rest-storage:collections",
+            DELTA_RESOURCES_PREFIX, "delta:resources",
+            DELTA_ETAGS_PREFIX, "delta:etags",
+            LOCK_PREFIX, "rest-storage:locks");
+    private static final Map<String, String> CLUSTER_DEFAULT_PREFIXES = Map.of(
+            EXPIRABLE_PREFIX, "rest-storage:cluster:expirable",
+            RESOURCES_PREFIX, "rest-storage:cluster:resources",
+            COLLECTIONS_PREFIX, "rest-storage:cluster:collections",
+            DELTA_RESOURCES_PREFIX, "delta:cluster:resources",
+            DELTA_ETAGS_PREFIX, "delta:cluster:etags",
+            LOCK_PREFIX, "rest-storage:cluster:locks");
 
     private String identifier = "main";
     private String root = ".";
@@ -43,6 +73,13 @@ public class ModuleConfiguration {
     private boolean trustAll = false;
     private String hostnameVerificationAlgorithm = DEFAULT_HOSTNAME_VERIFICATION_ALGORITHM;
     private RedisClientType redisClientType = RedisClientType.STANDALONE;
+    private Map<String, Object> clusterMigrationSource = null;
+    private boolean clusterMigrationDryRun;
+    private boolean clusterMigrationSourceStopped;
+    private Integer clusterMigrationMaxMemoryUsagePercent;
+    private Integer clusterMigrationMemorySafetyMarginPercent;
+    private Long clusterMigrationMaxBatchBytes;
+    private Long clusterMigrationMemoryBudgetBytes;
 
     /**
      * @deprecated Instance authentication is considered as legacy. With Redis from 6.x on the ACL authentication method should be used.
@@ -58,14 +95,14 @@ public class ModuleConfiguration {
     private int redisReadyCheckIntervalMs = -1;
     private String redisPassword = null;
     private String redisUser = null;
-    private String expirablePrefix = "rest-storage:expirable";
-    private String resourcesPrefix = "rest-storage:resources";
-    private String collectionsPrefix = "rest-storage:collections";
-    private String deltaResourcesPrefix = "delta:resources";
-    private String deltaEtagsPrefix = "delta:etags";
+    private String expirablePrefix = null;
+    private String resourcesPrefix = null;
+    private String collectionsPrefix = null;
+    private String deltaResourcesPrefix = null;
+    private String deltaEtagsPrefix = null;
     private Integer resourceCleanupIntervalSec = null;
     private long resourceCleanupAmount = 100_000L;
-    private String lockPrefix = "rest-storage:locks";
+    private String lockPrefix = null;
     private boolean confirmCollectionDelete = false;
     private boolean rejectStorageWriteOnLowMemory = false;
     private long freeMemoryCheckIntervalMs = 60_000L;
@@ -193,6 +230,51 @@ public class ModuleConfiguration {
 
     public ModuleConfiguration redisClientType(RedisClientType redisClientType) {
         this.redisClientType = redisClientType;
+        return this;
+    }
+
+    /**
+     * The non-cluster Redis to copy pre-existing data from when starting with {@code storageType: "rediscluster"}
+     * (see {@code ClusterPartitionMigrationTask}). Takes the same redis connection properties as this configuration
+     * (e.g. {@code redisHosts}/{@code redisPorts} or {@code redisHost}/{@code redisPort}, {@code redisPassword},
+     * {@code redisEnableTls}); everything not set is inherited from this configuration, except {@code redisClientType},
+     * which defaults to {@code STANDALONE}. The key prefixes are the ones of this configuration for
+     * {@code storageType: "redis"} (see {@link #toNonClusterKeyLayoutConfiguration()}), unless set here.
+     */
+    public ModuleConfiguration clusterMigrationSource(Map<String, Object> clusterMigrationSource) {
+        this.clusterMigrationSource = clusterMigrationSource;
+        return this;
+    }
+
+    /** Preview the cluster migration on startup without changing Redis or starting the storage service. */
+    public ModuleConfiguration clusterMigrationDryRun(boolean dryRun) {
+        this.clusterMigrationDryRun = dryRun;
+        return this;
+    }
+
+    /** Operator confirmation for a live copy after a full stop of all plain-layout writers. */
+    public ModuleConfiguration clusterMigrationSourceStopped(boolean stopped) {
+        this.clusterMigrationSourceStopped = stopped;
+        return this;
+    }
+
+    public ModuleConfiguration clusterMigrationMaxMemoryUsagePercent(int value) {
+        this.clusterMigrationMaxMemoryUsagePercent = value;
+        return this;
+    }
+
+    public ModuleConfiguration clusterMigrationMemorySafetyMarginPercent(int value) {
+        this.clusterMigrationMemorySafetyMarginPercent = value;
+        return this;
+    }
+
+    public ModuleConfiguration clusterMigrationMaxBatchBytes(long value) {
+        this.clusterMigrationMaxBatchBytes = value;
+        return this;
+    }
+
+    public ModuleConfiguration clusterMigrationMemoryBudgetBytes(long value) {
+        this.clusterMigrationMemoryBudgetBytes = value;
         return this;
     }
 
@@ -504,27 +586,141 @@ public class ModuleConfiguration {
     public String getRedisUser() {
         return redisUser;
     }
+
     public RedisClientType getRedisClientType() {
         return redisClientType;
     }
+
+    /**
+     * Validate at storage startup. Migration also builds a plain layout solely to look up key
+     * prefixes, and the cluster layout can be used on a standalone server.
+     */
+    public void validateRedisClientType() {
+        if (storageType == StorageType.redis && redisClientType == RedisClientType.CLUSTER) {
+            throw new IllegalArgumentException("storageType=redis does not support redisClientType=CLUSTER. " +
+                    "Use storageType=rediscluster for Redis Cluster.");
+        }
+    }
+
+    public Map<String, Object> getClusterMigrationSource() {
+        return clusterMigrationSource;
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public Integer getClusterMigrationMaxMemoryUsagePercent() {
+        return clusterMigrationMaxMemoryUsagePercent;
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public Integer getClusterMigrationMemorySafetyMarginPercent() {
+        return clusterMigrationMemorySafetyMarginPercent;
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public Long getClusterMigrationMaxBatchBytes() {
+        return clusterMigrationMaxBatchBytes;
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public Long getClusterMigrationMemoryBudgetBytes() {
+        return clusterMigrationMemoryBudgetBytes;
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    public boolean isClusterMigrationDryRun() {
+        return clusterMigrationDryRun;
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    public boolean isClusterMigrationSourceStopped() {
+        return clusterMigrationSourceStopped;
+    }
+
+    /**
+     * Builds the configuration to connect to the {@link #clusterMigrationSource(Map)} Redis: this configuration as
+     * {@link #toNonClusterKeyLayoutConfiguration() non-cluster key layout}, overridden by the clusterMigrationSource
+     * properties. Returns {@code null} if no clusterMigrationSource is configured. (Deliberately not named like a
+     * getter, so it is not serialized.)
+     */
+    public ModuleConfiguration toClusterMigrationSourceConfiguration() {
+        if (clusterMigrationSource == null) {
+            return null;
+        }
+        JsonObject json = nonClusterKeyLayoutJson();
+        // The source is only read once on startup; do not keep reconnecting to it after it got decommissioned.
+        json.put("redisReconnectAttempts", 0);
+        // The ready check would start a periodic timer that outlives the copy.
+        json.put("redisReadyCheckIntervalMs", -1);
+        // The source holds data in the non-cluster key layout, so it is no Redis Cluster unless configured otherwise.
+        json.put("redisClientType", RedisClientType.STANDALONE.name());
+        JsonObject source = new JsonObject(new HashMap<>(clusterMigrationSource));
+        // redisHost/redisPort are no fields of their own, so they would be ignored when read from JSON.
+        Object host = source.remove("redisHost");
+        if (host != null) {
+            source.put("redisHosts", new JsonArray().add(host));
+        }
+        Object port = source.remove("redisPort");
+        if (port != null) {
+            source.put("redisPorts", new JsonArray().add(port));
+        }
+        json.mergeIn(source);
+        return fromJsonObject(json);
+    }
+
+    /**
+     * This configuration as {@code storageType: "redis"}, i.e. with the key prefixes the non-cluster key layout
+     * uses: explicitly configured prefixes are kept, the others are the non-cluster defaults (instead of the
+     * {@code rediscluster} ones).
+     */
+    public ModuleConfiguration toNonClusterKeyLayoutConfiguration() {
+        return fromJsonObject(nonClusterKeyLayoutJson());
+    }
+
+    private JsonObject nonClusterKeyLayoutJson() {
+        JsonObject json = asJsonObject();
+        json.remove("clusterMigrationSource");
+        json.remove("clusterMigrationDryRun");
+        json.remove("clusterMigrationSourceStopped");
+        json.remove("clusterMigrationMaxMemoryUsagePercent");
+        json.remove("clusterMigrationMemorySafetyMarginPercent");
+        json.remove("clusterMigrationMaxBatchBytes");
+        json.remove("clusterMigrationMemoryBudgetBytes");
+        json.put("storageType", StorageType.redis.name());
+        // Getters return the effective prefixes; drop the cluster defaults (also when they got serialized into an
+        // explicit value by a JSON round trip) so the non-cluster defaults apply.
+        CLUSTER_DEFAULT_PREFIXES.forEach((name, clusterDefault) -> {
+            if (clusterDefault.equals(json.getString(name))) {
+                json.remove(name);
+            }
+        });
+        return json;
+    }
+
+    private String prefixOrDefault(String prefix, String name) {
+        if (prefix != null) {
+            return prefix;
+        }
+        return (storageType == StorageType.rediscluster ? CLUSTER_DEFAULT_PREFIXES : DEFAULT_PREFIXES).get(name);
+    }
+
     public String getExpirablePrefix() {
-        return expirablePrefix;
+        return prefixOrDefault(expirablePrefix, EXPIRABLE_PREFIX);
     }
 
     public String getResourcesPrefix() {
-        return resourcesPrefix;
+        return prefixOrDefault(resourcesPrefix, RESOURCES_PREFIX);
     }
 
     public String getCollectionsPrefix() {
-        return collectionsPrefix;
+        return prefixOrDefault(collectionsPrefix, COLLECTIONS_PREFIX);
     }
 
     public String getDeltaResourcesPrefix() {
-        return deltaResourcesPrefix;
+        return prefixOrDefault(deltaResourcesPrefix, DELTA_RESOURCES_PREFIX);
     }
 
     public String getDeltaEtagsPrefix() {
-        return deltaEtagsPrefix;
+        return prefixOrDefault(deltaEtagsPrefix, DELTA_ETAGS_PREFIX);
     }
 
     public Integer getResourceCleanupIntervalSec() {
@@ -536,7 +732,7 @@ public class ModuleConfiguration {
     }
 
     public String getLockPrefix() {
-        return lockPrefix;
+        return prefixOrDefault(lockPrefix, LOCK_PREFIX);
     }
 
     public boolean isConfirmCollectionDelete() {
@@ -614,12 +810,31 @@ public class ModuleConfiguration {
     }
 
     public static ModuleConfiguration fromJsonObject(JsonObject json) {
+        // Do not let Jackson coerce a number or a string into permission to copy production data.
+        Object stopped = json.getValue("clusterMigrationSourceStopped");
+        if (stopped != null && !(stopped instanceof Boolean)) {
+            throw new IllegalArgumentException("clusterMigrationSourceStopped must be a JSON boolean");
+        }
         return json.mapTo(ModuleConfiguration.class);
     }
 
     @Override
     public String toString() {
-        return asJsonObject().toString();
+        JsonObject json = asJsonObject();
+        maskCredentials(json);
+        JsonObject source = json.getJsonObject("clusterMigrationSource");
+        if (source != null) {
+            JsonObject masked = source.copy();
+            maskCredentials(masked);
+            json.put("clusterMigrationSource", masked);
+        }
+        return json.toString();
+    }
+
+    private static void maskCredentials(JsonObject json) {
+        json.getMap().replaceAll((name, value) -> value != null && (name.equalsIgnoreCase("redisAuth")
+                || name.toLowerCase(Locale.ROOT).contains("password") || name.equalsIgnoreCase("s3SecretAccessKey"))
+                ? "******" : value);
     }
 
 }

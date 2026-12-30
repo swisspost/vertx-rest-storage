@@ -18,6 +18,7 @@ import io.vertx.ext.web.handler.BasicAuthHandler;
 import org.apache.commons.lang.StringUtils;
 import org.slf4j.Logger;
 import org.swisspush.reststorage.exception.RestStorageExceptionFactory;
+import org.swisspush.reststorage.redis.cluster.PartitionContext;
 import org.swisspush.reststorage.util.*;
 
 import java.text.DecimalFormat;
@@ -92,6 +93,18 @@ public class RestStorageHandler implements Handler<HttpServerRequest> {
             log.info("Authentication enabled for HTTP API");
         }
 
+        if (config.getStorageType() == ModuleConfiguration.StorageType.rediscluster) {
+            router.routeWithRegex(prefixFixed + ".*").handler(ctx -> {
+                // Check before cleanPath can turn an ambiguous path into a different resource or even root.
+                String path = ctx.request().path().substring(prefixFixed.length()).replace("..", "");
+                if (PartitionContext.invalidPath(path)) {
+                    respondWithBadRequest(ctx.request(), PartitionContext.INVALID_PATH);
+                    return;
+                }
+                ctx.next();
+            });
+        }
+
         router.postWithRegex(".*_cleanup").handler(this::cleanup);
 
         router.postWithRegex(prefixFixed + ".*").handler(this::storageExpand);
@@ -125,6 +138,11 @@ public class RestStorageHandler implements Handler<HttpServerRequest> {
         storage.cleanup(documentResource -> {
             log.trace("RestStorageHandler cleanup");
             var rsp = ctx.response();
+            if (documentResource.error) {
+                respondWith(rsp, StatusCode.INTERNAL_SERVER_ERROR, documentResource.errorMessage != null
+                        ? documentResource.errorMessage : StatusCode.INTERNAL_SERVER_ERROR.getStatusMessage());
+                return;
+            }
             rsp.headers().add(CONTENT_LENGTH.getName(), "" + documentResource.length);
             rsp.headers().add(CONTENT_TYPE.getName(), "application/json; charset=utf-8");
             rsp.setStatusCode(StatusCode.OK.getStatusCode());
@@ -372,7 +390,7 @@ public class RestStorageHandler implements Handler<HttpServerRequest> {
             }
 
             if (rejectStorageWriteOnLowMemory) {
-                Optional<Float> currentMemoryUsage = storage.getCurrentMemoryUsage();
+                Optional<Float> currentMemoryUsage = storage.getCurrentMemoryUsage(path);
                 if (currentMemoryUsage.isPresent()) {
                     if (currentMemoryUsage.get() > importanceLevel) {
                         req.resume();

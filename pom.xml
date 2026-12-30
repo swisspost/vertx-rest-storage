@@ -169,6 +169,12 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers</artifactId>
+            <version>${testcontainers.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-core</artifactId>
             <version>${jackson.version}</version>
@@ -242,6 +248,55 @@
                     <!-- Sets the VM argument line used when unit tests are run. -->
                     <argLine>${surefireArgLine}</argLine>
                 </configuration>
+                <executions>
+                    <!-- CI invokes these executions separately. A regular mvn test runs all three. -->
+                    <execution>
+                        <id>default-test</id>
+                        <configuration>
+                            <excludes>
+                                <exclude>**/*Cluster*Test.java</exclude>
+                            </excludes>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>cluster-tests</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <reportsDirectory>${project.build.directory}/surefire-reports/cluster</reportsDirectory>
+                            <systemPropertyVariables>
+                                <reststorage.test.storageType>rediscluster</reststorage.test.storageType>
+                            </systemPropertyVariables>
+                            <includes>
+                                <!-- Shared HTTP tests use the cluster key layout on standalone Redis. -->
+                                <include>**/*IntegrationTest.java</include>
+                                <include>**/Return*onDeleteNonExistingTest.java</include>
+                                <!-- Dedicated tests include multi-node routing via Testcontainers. -->
+                                <include>**/*Cluster*Test.java</include>
+                            </includes>
+                            <excludes>
+                                <exclude>**/FilesystemStorageIntegrationTest.java</exclude>
+                                <exclude>**/migration/**/Cluster*Test.java</exclude>
+                            </excludes>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>cluster-migration-tests</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <reportsDirectory>${project.build.directory}/surefire-reports/cluster-migration</reportsDirectory>
+                            <failIfNoTests>true</failIfNoTests>
+                            <includes>
+                                <include>**/migration/**/Cluster*Test.java</include>
+                            </includes>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.jacoco</groupId>
@@ -428,6 +483,7 @@
         <rest-assured.version>5.4.0</rest-assured.version>
         <awaitility.version>4.2.0</awaitility.version>
         <jedis.version>3.7.0</jedis.version>
+        <testcontainers.version>1.21.4</testcontainers.version>
         <project.build.sourceEncoding>UTF8</project.build.sourceEncoding>
     </properties>
 </project>

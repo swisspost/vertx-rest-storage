@@ -20,6 +20,11 @@ public interface Storage {
      */
     Optional<Float> getCurrentMemoryUsage();
 
+    /** Memory usage of the server responsible for a write to this path. */
+    default Optional<Float> getCurrentMemoryUsage(String path) {
+        return getCurrentMemoryUsage();
+    }
+
     /**
      * Reads a resource and optionally returns a partial view of it using an offset and count.
      *

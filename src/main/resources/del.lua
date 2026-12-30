@@ -18,6 +18,7 @@ local lockPrefix = ARGV[10]
 local lockOwner = ARGV[11]
 local lockMode = ARGV[12]
 local lockExpire = ARGV[13]
+local cleanup = ARGV[14] == 'cleanup'
 
 local function deleteChildrenAndItself(path)
     if redis.call('exists',resourcesPrefix..path) == 1 then
@@ -26,7 +27,9 @@ local function deleteChildrenAndItself(path)
       redis.call('del', resourcesPrefix..path)
       redis.call('del', deltaResourcesPrefix..path)
       redis.call('del', deltaEtagsPrefix..path)
-      redis.call('del', lockPrefix..path)
+      if not cleanup then
+        redis.call('del', lockPrefix..path)
+      end
     elseif redis.call('exists',collectionsPrefix..path) == 1 then
       local members = redis.call('zrangebyscore',collectionsPrefix..path,minscore,maxscore)
       for key,value in pairs(members) do
@@ -49,16 +52,18 @@ end
 local scriptState = "notFound"
 
 local isResource = redis.call('exists',resourcesPrefix..toDelete)
-local isCollection = redis.call('exists',collectionsPrefix..toDelete)
+-- Expiry entries refer only to documents. A missing hash may have been replaced
+-- by a live collection, in which case cleanup must only drop the orphaned entry.
+local isCollection = not cleanup and redis.call('exists',collectionsPrefix..toDelete) == 1
 
-if confirmCollectionDelete == "true" and deleteRecursive == "false" and isCollection == 1 then
+if confirmCollectionDelete == "true" and deleteRecursive == "false" and isCollection then
     redis.log(redis.LOG_NOTICE, "delete on collection requires recursive=true parameter")
     return "notEmpty"
 end
 
-if isResource == 1 or isCollection == 1 then
+if isResource == 1 or isCollection then
 
-  if isResource and  redis.call('exists',lockPrefix..toDelete) == 1 then
+  if not cleanup and isResource and redis.call('exists',lockPrefix..toDelete) == 1 then
     local result = redis.call('hmget',lockPrefix..KEYS[1],'owner','mode')
     if result[1] ~= lockOwner then
         return result[2]

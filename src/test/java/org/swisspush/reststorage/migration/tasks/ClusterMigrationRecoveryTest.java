@@ -285,36 +285,56 @@ public class ClusterMigrationRecoveryTest extends RedisClusterTestBase {
         assertEquals(originals, snapshot(source));
     }
 
+    private static void assertClusterViews(String nodeId, String role, String primaryId) {
+        for (int port : ports) {
+            try (Jedis view = new Jedis("127.0.0.1", port)) {
+                String nodes = view.clusterNodes();
+                String[] fields = nodes.lines().filter(line -> line.startsWith(nodeId + " "))
+                        .findFirst().orElse("").split(" ");
+                String context = "CLUSTER NODES on port " + port + " for " + nodeId + "\n" + nodes;
+                assertTrue(context, fields.length >= 8);
+                assertEquals(context, role, fields[2]);
+                assertEquals(context, primaryId, fields[3]);
+                assertEquals(context, "connected", fields[7]);
+                if ("master".equals(role)) {
+                    assertTrue("Expected assigned slots in " + context, fields.length > 8);
+                }
+            }
+        }
+    }
+
     @Test
     public void promotingASynchronizedReplicaDuringCopyBlocksCompletionUntilRetry() throws Exception {
         int primary = ports[1];
         startDurableNode(sparePort);
         await().ignoreExceptions().atMost(15, TimeUnit.SECONDS).until(() -> "PONG".equals(redisCli(sparePort, "ping").trim()));
         String primaryId = redisCli(primary, "cluster", "myid").trim();
+        String replicaId = redisCli(sparePort, "cluster", "myid").trim();
         redisCli(sparePort, "cluster", "meet", "127.0.0.1", Integer.toString(primary));
         await().atMost(30, TimeUnit.SECONDS).until(() -> redisCli(sparePort, "cluster", "nodes").contains(primaryId));
         redisCli(sparePort, "cluster", "replicate", primaryId);
-        await().atMost(30, TimeUnit.SECONDS).until(() -> {
-            String replication = redisCli(sparePort, "info", "replication");
-            return replication.contains("master_link_status:up") && replication.contains("master_sync_in_progress:0");
+        // The replication link can be up before the primary recognizes the replica on the cluster bus.
+        // A manual failover requested in that window can time out even though Redis replies OK.
+        await("replica synchronization and cluster membership").atMost(30, TimeUnit.SECONDS).untilAsserted(() -> {
+            try (Jedis replica = new Jedis("127.0.0.1", sparePort)) {
+                String replication = replica.info("replication");
+                assertTrue(replication, replication.contains("master_link_status:up"));
+                assertTrue(replication, replication.contains("master_sync_in_progress:0"));
+                String cluster = replica.clusterInfo();
+                assertTrue(cluster, cluster.contains("cluster_state:ok"));
+            }
+            assertClusterViews(replicaId, "slave", primaryId);
         });
 
         Future<Boolean> copy = pauseCopy(REGISTRY);
         // A normal CLUSTER FAILOVER waits for synchronization with the old primary.
-        String promotedId = redisCli(sparePort, "cluster", "myid").trim();
-        redisCli(sparePort, "cluster", "failover");
-        await().ignoreExceptions().atMost(30, TimeUnit.SECONDS).until(() -> {
-            for (int port : ports) {
-                try (Jedis view = new Jedis("127.0.0.1", port)) {
-                    if (view.clusterNodes().lines().noneMatch(line -> line.startsWith(promotedId + " ")
-                            && line.contains("master") && line.contains("connected "))) {
-                        return false;
-                    }
-                }
-            }
+        assertEquals("OK", redisCli(sparePort, "cluster", "failover").trim());
+        await("replica promotion and replicated data").atMost(30, TimeUnit.SECONDS).untilAsserted(() -> {
+            assertClusterViews(replicaId, "master", "-");
             try (Jedis promoted = new Jedis("127.0.0.1", sparePort)) {
-                return promoted.info("replication").contains("role:master")
-                        && "other primary".equals(promoted.hget("rest-storage:cluster:resources:{delta}:item", "resource"));
+                String replication = promoted.info("replication");
+                assertTrue(replication, replication.contains("role:master"));
+                assertEquals("other primary", promoted.hget("rest-storage:cluster:resources:{delta}:item", "resource"));
             }
         });
         // Use the new owner for cleanup and for any subsequent tests in this fixture.

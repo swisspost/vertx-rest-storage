@@ -399,6 +399,11 @@ public class ClusterPartitionMigrationTask implements Task {
     }
 
     private Future<ClusterLayoutRegistry> checkServers(RedisAPI source, RedisAPI target) {
+        // The untagged registry key becomes the hash tag of its migration permit. A closing
+        // brace would truncate that tag and make the guarded SADD fail after copying the data.
+        if (targetPrefixes.lock.contains("}")) {
+            return Future.failedFuture("Target lockPrefix cannot contain '}' during cluster migration");
+        }
         return MigrationTopology.verifySource(source).compose(v -> sourceProvider == targetProvider
                 ? Future.succeededFuture(true)
                 : serverId(source).compose(a -> serverId(target).map(a::equals))).compose(inPlace -> {

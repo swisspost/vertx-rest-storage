@@ -377,7 +377,7 @@ public class RestStorageHandler implements Handler<HttpServerRequest> {
             }
 
             if (rejectStorageWriteOnLowMemory) {
-                Optional<Float> currentMemoryUsage = storage.getCurrentMemoryUsage();
+                Optional<Float> currentMemoryUsage = storage.getCurrentMemoryUsage(path);
                 if (currentMemoryUsage.isPresent()) {
                     if (currentMemoryUsage.get() > importanceLevel) {
                         req.resume();

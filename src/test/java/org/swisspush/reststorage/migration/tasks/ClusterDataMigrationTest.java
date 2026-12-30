@@ -13,6 +13,7 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 import org.swisspush.reststorage.RestStorageMod;
 import org.swisspush.reststorage.redis.cluster.RedisClusterTestBase;
+import org.swisspush.reststorage.redis.cluster.RedisClusterTopology;
 import org.swisspush.reststorage.util.ModuleConfiguration;
 import org.testcontainers.containers.GenericContainer;
 import redis.clients.jedis.HostAndPort;
@@ -31,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 
 import static io.restassured.RestAssured.given;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.awaitility.Awaitility.await;
 import static org.junit.Assert.*;
 import static org.swisspush.reststorage.migration.tasks.ClusterPartitionMigrationTaskTest.DONE_KEY;
 import static org.swisspush.reststorage.migration.tasks.ClusterPartitionMigrationTaskTest.snapshot;
@@ -161,6 +163,22 @@ public class ClusterDataMigrationTest extends RedisClusterTestBase {
         }
         startClusterStorage();
         assertDocuments(documents);
+    }
+
+    @Test
+    public void closingBraceInTargetLockPrefixFailsBeforePreviewOrCopyWritesAnything() throws Exception {
+        source.hset("rest-storage:resources:team:item", "resource", "original");
+        for (boolean preview : List.of(true, false)) {
+            ExecutionException failure = assertThrows(ExecutionException.class, () ->
+                    start(clusterConfig().lockPrefix("tenant}x:locks").clusterMigrationDryRun(preview)));
+            assertTrue(failure.toString(), failure.getCause().getMessage().contains("lockPrefix cannot contain '}'"));
+            for (int port : ports) {
+                try (Jedis primary = new Jedis("127.0.0.1", port)) {
+                    assertEquals("No target keys expected on " + port, 0L, primary.dbSize().longValue());
+                }
+            }
+            assertEquals("original", source.hget("rest-storage:resources:team:item", "resource"));
+        }
     }
 
     @Test
@@ -403,11 +421,35 @@ public class ClusterDataMigrationTest extends RedisClusterTestBase {
     }
 
     @Test
+    public void putChecksOnlyTheDestinationPrimaryAndRefreshesItsUsage() throws Exception {
+        start(clusterConfig().clusterMigrationSource(null)
+                .rejectStorageWriteOnLowMemory(true).freeMemoryCheckIntervalMs(200));
+        // redis-cli assigns slot 865 (alpha) to the first primary and 15419 (beta) to the last.
+        try (Jedis last = new Jedis("127.0.0.1", ports[2])) {
+            long used = Long.parseLong(last.info("memory").lines().filter(line -> line.startsWith("used_memory:"))
+                    .findFirst().orElseThrow().split(":")[1]);
+            last.configSet("maxmemory", Long.toString(used * 3));
+            try {
+                await().atMost(10, TimeUnit.SECONDS).until(() -> api().header("x-importance-level", 15)
+                        .body("probe").put("/beta/check").statusCode() == 507);
+                api().header("x-importance-level", 15).body("allowed").put("/alpha/item").then().statusCode(200);
+                api().header("x-importance-level", 15).body("blocked").put("/beta/item").then().statusCode(507);
+                assertFalse(target.exists("rest-storage:cluster:resources:{beta}:item"));
+                api().body("important").put("/beta/item").then().statusCode(200);
+            } finally {
+                last.configSet("maxmemory", "512mb");
+            }
+            await().atMost(10, TimeUnit.SECONDS).until(() -> api().header("x-importance-level", 15)
+                    .body("allowed").put("/beta/check").statusCode() == 200);
+        }
+    }
+
+    @Test
     public void projectedBytesFollowTheRedisSlotOfEachPartition() throws Exception {
         try (Jedis seed = new Jedis("127.0.0.1", ports[0])) {
             for (String tag : List.of("team", "a:b", "東京", "a0", "{}", "x}")) {
                 String key = "rest-storage:cluster:resources:{" + tag + "}:item";
-                assertEquals(seed.clusterKeySlot(key).intValue(), MigrationMemoryGuard.slot(key));
+                assertEquals(seed.clusterKeySlot(key).intValue(), RedisClusterTopology.slot(key));
             }
         }
     }

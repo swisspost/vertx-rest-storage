@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -54,6 +55,9 @@ public class RedisClusterStorage extends RedisStorage {
     private final String expirableSet;
     private final String partitionRegistryKey;
     private final String lockPrefix;
+    private String lastCleanupStart;
+    private volatile ClusterMemoryUsage memory = ClusterMemoryUsage.EMPTY;
+    private Future<Optional<Float>> memorySample;
 
     public RedisClusterStorage(
         Vertx vertx,
@@ -71,6 +75,30 @@ public class RedisClusterStorage extends RedisStorage {
         this.expirableSet = config.getExpirablePrefix();
         this.partitionRegistryKey = partitionRegistryKey(config.getLockPrefix());
         this.lockPrefix = config.getLockPrefix();
+        startMemoryMonitoring(config);
+    }
+
+    @Override
+    public Optional<Float> getCurrentMemoryUsage(String path) {
+        PartitionContext partition = partitionContextFor(path);
+        // Root PUT has no destination primary. Let the normal unsupported-root check handle it.
+        return partition.getTag() == null ? Optional.empty() : memory.forKey(redisResourcesPrefix + partition.getKey());
+    }
+
+    @Override
+    public synchronized Future<Optional<Float>> calculateCurrentMemoryUsage() {
+        // A slow poll must not overlap the next tick and overwrite newer readings.
+        if (memorySample == null || memorySample.isComplete()) {
+            memorySample = ClusterMemoryUsage.sample(redisProvider, api -> readMemoryUsage(api, true))
+                    .recover(error -> {
+                        log.warn("Cannot determine memory usage for Redis cluster {}", storageIdentifier, error);
+                        return Future.succeededFuture(ClusterMemoryUsage.EMPTY);
+                    }).map(snapshot -> {
+                        memory = snapshot;
+                        return snapshot.maximum();
+                    });
+        }
+        return memorySample;
     }
 
     /**
@@ -615,9 +643,24 @@ public class RedisClusterStorage extends RedisStorage {
                 if (membersEv.result() != null) {
                     membersEv.result().forEach(response -> tags.add(response.toString()));
                 }
+                if (maxdel > cleanedLastRun && !tags.isEmpty()) {
+                    rotateCleanupStart(tags);
+                }
                 cleanupPartitionsSequentially(handler, tags, 0, maxdel, bulkSize, cleanedLastRun, 0, null);
             });
         });
+    }
+
+    // SMEMBERS has no stable ordering. Advance past the last starting tag even if that
+    // partition was removed. Count-only requests must not consume a turn.
+    private synchronized void rotateCleanupStart(List<String> tags) {
+        Collections.sort(tags);
+        if (lastCleanupStart != null) {
+            int previous = Collections.binarySearch(tags, lastCleanupStart);
+            int next = previous < 0 ? -previous - 1 : previous + 1;
+            Collections.rotate(tags, -next);
+        }
+        lastCleanupStart = tags.get(0);
     }
 
     /**

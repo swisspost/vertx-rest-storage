@@ -78,6 +78,7 @@ public class DefaultRedisProvider implements RedisProvider {
      */
     public Future<Void> close() {
         Redis toClose;
+        Promise<RedisAPI> pending;
         synchronized (this) {
             if (reconnectTimer != null) {
                 vertx.cancelTimer(reconnectTimer);
@@ -85,11 +86,17 @@ public class DefaultRedisProvider implements RedisProvider {
             }
             reconnecting = false;
             deferredRetry = -1;
+            // Detach this attempt before closing its client. A new caller must get a fresh attempt.
+            pending = connectPromise;
+            connectPromise = null;
             // Clearing client first makes connectionLost() ignore the close events of this connection.
             client = null;
             redisAPI = null;
             toClose = redis;
             redis = null;
+        }
+        if (pending != null) {
+            pending.tryFail("Redis provider closed during connection");
         }
         return toClose == null ? Future.succeededFuture() : toClose.close();
     }
@@ -191,11 +198,19 @@ public class DefaultRedisProvider implements RedisProvider {
         }
 
         createConnectStrings().forEach(redisOptions::addConnectionString);
-        redis = Redis.createClient(vertx, redisOptions);
+        redis = createClient(redisOptions);
 
         redis.connect().onComplete(ev -> {
             RedisAPI connected = null;
             synchronized (DefaultRedisProvider.this) {
+                // close() may have detached this promise and a later redis() may already be
+                // connecting. Neither a late success nor a late failure owns the new client.
+                if (connectPromise != promise) {
+                    if (ev.succeeded()) {
+                        ev.result().close();
+                    }
+                    return;
+                }
                 if (ev.succeeded()) {
                     connectPromise = null;
                     RedisConnection conn = ev.result();
@@ -226,6 +241,10 @@ public class DefaultRedisProvider implements RedisProvider {
                 promise.fail(exceptionFactory.newException("redis.connect() failed", ev.cause()));
             }
         });
+    }
+
+    Redis createClient(RedisOptions options) {
+        return Redis.createClient(vertx, options);
     }
 
     private synchronized void connectFailed(int retry) {
@@ -306,12 +325,10 @@ public class DefaultRedisProvider implements RedisProvider {
                 if (!reconnectEnabled() || client != null) {
                     return;
                 }
-                if (connectPromise != null) {
-                    deferredRetry = retry;
-                    return;
-                }
+                // Claim the attempt under the same lock as the timer check. Otherwise close()
+                // could cancel reconnects between clearing the timer and starting the connection.
+                connectToRedis(retry);
             }
-            connectToRedis(retry);
         });
     }
 }

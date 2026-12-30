@@ -26,6 +26,7 @@ after all old writers have stopped. See the [startup settings](../MIGRATION.md#c
   An older build that ignores this flag can start a real copy.
 - Start with an empty target namespace. These examples use the [default prefixes](#key-layout).
   Keep all six target prefixes disjoint and free of `{` so the path supplies the first hash tag.
+  Also exclude `}` from the destination `lockPrefix` to keep the registry and its write permit in one slot.
   On a shared server, keep the target prefixes disjoint from the source as well.
   Set the original prefixes in `clusterMigrationSource`. Check that the
   target can restore source `DUMP` values and has room for the copy without evicting data.

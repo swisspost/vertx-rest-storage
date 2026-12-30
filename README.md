@@ -275,6 +275,10 @@ limit removes nothing and still reports the remaining count. A stale index entry
 document counts as processed. Cleanup leaves a collection that has reused that path intact.
 Document expiry and lock expiry are independent. A live lock can still reject a PUT after cleanup.
 
+In cluster mode each storage instance rotates the starting partition across cleanup runs.
+With a limit of one, a continuously busy partition still gives other partitions a turn.
+Count-only requests leave the starting position unchanged. A restart resets the rotation.
+
 If Redis reports an error, cleanup returns HTTP 500. A foreign resource prefix or partition in
 the expiry index stops that batch before deletion. Check the index and configured prefixes
 before retrying. Earlier batches and other partitions may already have changed. After a Redis
@@ -284,8 +288,14 @@ script cache flush, the first cleanup can return HTTP 500 while the script reloa
 
 Both Redis layouts can reject PUT requests based on memory usage sampled with `INFO memory`.
 
-The check uses `used_memory` and a positive `total_system_memory`, falling back to a positive
-`maxmemory`. If the required metrics are unavailable, this check cannot reject writes.
+* `redis` compares `used_memory` with `total_system_memory`, falling back to `maxmemory`.
+* `rediscluster` samples each primary and checks the primary that owns the document's slot.
+  It uses a positive `maxmemory` first, falling back to `total_system_memory`. The application
+  needs `INFO cluster`, `INFO memory` and, on a cluster, `CLUSTER SLOTS`, `CLUSTER MYID` and
+  direct access to the advertised primaries.
+
+PUT uses cached samples. The check allows writes when the destination reading is unavailable,
+including before the first sample and if slot ownership changes during sampling.
 The [migration memory checks](MIGRATION.md#migration-memory-requirements) run independently
 of this setting and inspect each target primary.
 
@@ -564,6 +574,7 @@ Notes:
 * With `storageType: "rediscluster"`, data keys default to `rest-storage:cluster:*` and `delta:cluster:*`.
   The first path segment becomes a Redis hash tag. The cleanup job uses `rest-storage:cluster:lock:storageCleanupTask`.
   Explicit data prefixes are preserved. Cluster prefixes must leave the first `{` for the partition tag.
+  A migration also requires a target `lockPrefix` without `}`.
   The migration lock, pending journal and completion flag under `rest-storage:migration:*`
   include the target resources prefix. Configure `clusterMigrationSource` to copy plain Redis data on startup.
   If you already have cluster data, check the [prefixes in use](MIGRATION.md#overview) before upgrading.

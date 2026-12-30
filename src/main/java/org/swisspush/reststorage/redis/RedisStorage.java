@@ -4,7 +4,6 @@ import com.google.common.base.Strings;
 import io.vertx.core.AsyncResult;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
-import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.json.DecodeException;
@@ -86,7 +85,7 @@ public class RedisStorage implements Storage {
     private final Map<LuaScript, LuaScriptState> luaScripts = new HashMap<>();
     private final DecimalFormat decimalFormat;
 
-    private Optional<Float> currentMemoryUsageOptional = Optional.empty();
+    private volatile Optional<Float> currentMemoryUsageOptional = Optional.empty();
 
     private final String ID;
     private final String storageIdentifier;
@@ -115,6 +114,7 @@ public class RedisStorage implements Storage {
         RestStorageExceptionFactory exceptionFactory
     ) {
         this(vertx, config, redisProvider, exceptionFactory, RedisBasedLock.STORAGE_PREFIX);
+        startMemoryMonitoring(config);
     }
 
     /**
@@ -174,11 +174,6 @@ public class RedisStorage implements Storage {
         LuaScriptState luaCleanupScriptState = new LuaScriptState(LuaScript.CLEANUP, false);
         luaCleanupScriptState.loadLuaScript(new RedisCommandDoNothing(), 0);
         luaScripts.put(LuaScript.CLEANUP, luaCleanupScriptState);
-
-        if (config.isRejectStorageWriteOnLowMemory()) {
-            calculateCurrentMemoryUsage().onComplete(optionalAsyncResult -> currentMemoryUsageOptional = optionalAsyncResult.result());
-            startPeriodicMemoryUsageUpdate(config.getFreeMemoryCheckIntervalMs());
-        }
 
         if (resourceCleanupIntervalSec != null) {
             startPeriodicStorageCleanup(resourceCleanupIntervalSec * 1000L);
@@ -247,68 +242,45 @@ public class RedisStorage implements Storage {
         return ID + "_" + System.currentTimeMillis() + "_" + appendix;
     }
 
-    private void startPeriodicMemoryUsageUpdate(long intervalMs) {
-        vertx.setPeriodic(intervalMs, updateMemoryUsage -> calculateCurrentMemoryUsage().onComplete(calcMemUsageEv -> {
-            if( calcMemUsageEv.failed() ) log.warn("calculateCurrentMemoryUsage()", calcMemUsageEv.cause());
-            currentMemoryUsageOptional = calcMemUsageEv.result();
-        }));
+    /** Start only after the provider and, for cluster storage, the partition fields are initialized. */
+    protected final void startMemoryMonitoring(ModuleConfiguration config) {
+        if (config.isRejectStorageWriteOnLowMemory()) {
+            refreshMemoryUsage();
+            vertx.setPeriodic(config.getFreeMemoryCheckIntervalMs(), id -> refreshMemoryUsage());
+        }
+    }
+
+    private void refreshMemoryUsage() {
+        calculateCurrentMemoryUsage().onSuccess(usage -> {
+            currentMemoryUsageOptional = usage;
+            usage.ifPresent(value -> log.info("Current memory usage of storage {} is {}%",
+                    storageIdentifier, decimalFormat.format(value)));
+        });
     }
 
     public Future<Optional<Float>> calculateCurrentMemoryUsage() {
-        Promise<Optional<Float>> promise = Promise.promise();
-
-        redisProvider.redis().onComplete( ev -> {
-            if( ev.failed() ){
-                log.error("Unable to get memory information from redis storage {}", storageIdentifier,
-                        exceptionFactory.newException("redisProvider.redis() failed", ev.cause()));
-                promise.complete(Optional.empty());
-                return;
-            }
-            var redisAPI = ev.result();
-            redisAPI.info(Collections.singletonList("memory")).onComplete(memoryInfo -> {
-                if (memoryInfo.failed()) {
-                    log.error("Unable to get memory information from redis storage {}", storageIdentifier,
-                            exceptionFactory.newException("redisAPI.info([\"memory\"]) failed", memoryInfo.cause()));
-                    promise.complete(Optional.empty());
-                    return;
-                }
-
-                long referenceMemory;
-                String infoResponse = memoryInfo.result().toString();
-
-                Optional<Long> totalSystemMemoryOpt = parseMemoryProperty(infoResponse, "total_system_memory");
-                Optional<Long> maxmemoryOpt = parseMemoryProperty(infoResponse, "maxmemory");
-
-                if (totalSystemMemoryOpt.isPresent() && totalSystemMemoryOpt.get() > 0) {
-                    referenceMemory = totalSystemMemoryOpt.get();
-                } else if (maxmemoryOpt.isPresent() && maxmemoryOpt.get() > 0) {
-                    referenceMemory = maxmemoryOpt.get();
-                } else {
-                    log.warn("Neither 'total_system_memory' nor 'maxmemory' available from redis storage {} (or both are zero). " +
-                            "Unable to calculate the current memory usage", storageIdentifier);
-                    promise.complete(Optional.empty());
-                    return;
-                }
-
-                Optional<Long> usedMemoryOpt = parseMemoryProperty(infoResponse, "used_memory");
-                if (usedMemoryOpt.isEmpty()) {
-                    log.warn("No 'used_memory' section received from redis storage {}. Unable to calculate the current memory usage", storageIdentifier);
-                    promise.complete(Optional.empty());
-                    return;
-                }
-                long usedMemory = usedMemoryOpt.get();
-
-                float currentMemoryUsagePercentage = ((float) usedMemory / referenceMemory) * 100;
-                if (currentMemoryUsagePercentage > MAX_PERCENTAGE) {
-                    currentMemoryUsagePercentage = MAX_PERCENTAGE;
-                } else if (currentMemoryUsagePercentage < MIN_PERCENTAGE) {
-                    currentMemoryUsagePercentage = MIN_PERCENTAGE;
-                }
-                log.info("Current memory usage of storage {} is {}%", storageIdentifier, decimalFormat.format(currentMemoryUsagePercentage));
-                promise.complete(Optional.of(currentMemoryUsagePercentage));
-            });
+        return redisProvider.redis().compose(api -> readMemoryUsage(api, false)).recover(error -> {
+            log.error("Unable to get memory information from redis storage {}", storageIdentifier, error);
+            return Future.succeededFuture(Optional.empty());
         });
-        return promise.future();
+    }
+
+    protected final Future<Optional<Float>> readMemoryUsage(RedisAPI api, boolean preferRedisLimit) {
+        return api.info(Collections.singletonList("memory")).map(info -> {
+            String response = info.toString();
+            long system = parseMemoryProperty(response, "total_system_memory").orElse(0L);
+            long limit = parseMemoryProperty(response, "maxmemory").orElse(0L);
+            // Plain Redis historically measures host RAM first. A cluster primary can have
+            // a much smaller individual limit, even when several primaries share a host.
+            long reference = ((preferRedisLimit && limit > 0) || system <= 0) ? limit : system;
+            Optional<Long> used = parseMemoryProperty(response, "used_memory");
+            if (reference <= 0 || used.isEmpty()) {
+                log.warn("Incomplete INFO memory response for storage {}", storageIdentifier);
+                return Optional.empty();
+            }
+            float percentage = Math.min(MAX_PERCENTAGE, Math.max(MIN_PERCENTAGE, used.get().floatValue() / reference * 100));
+            return Optional.of(percentage);
+        });
     }
 
     private Optional<Long> parseMemoryProperty(String infoResponse, String propertyName) {

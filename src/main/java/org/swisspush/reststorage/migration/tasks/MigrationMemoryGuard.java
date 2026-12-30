@@ -7,6 +7,7 @@ import io.vertx.redis.client.RedisAPI;
 import io.vertx.redis.client.Response;
 import org.swisspush.reststorage.redis.DefaultRedisProvider;
 import org.swisspush.reststorage.redis.RedisProvider;
+import org.swisspush.reststorage.redis.cluster.RedisClusterTopology;
 import org.swisspush.reststorage.util.ModuleConfiguration;
 
 import java.nio.charset.StandardCharsets;
@@ -69,32 +70,17 @@ final class MigrationMemoryGuard {
             primaries.put("standalone", new Primary("standalone", null));
             return;
         }
-        owners = MigrationTopology.owners(slots);
-        MigrationTopology.primaryConnections(provider, slots)
+        owners = RedisClusterTopology.owners(slots);
+        RedisClusterTopology.primaryConnections(provider, slots)
                 .forEach((id, direct) -> primaries.put(id, new Primary(id, direct)));
     }
 
     static Future<MigrationMemoryGuard> discover(Settings settings, RedisProvider provider, RedisAPI target) {
-        return MigrationTopology.slots(target).map(slots -> new MigrationMemoryGuard(settings, provider, target, slots));
-    }
-
-    // Redis Cluster hashes the first {...} pair if non-empty, otherwise the whole key (CRC16/XMODEM).
-    static int slot(String key) {
-        int start = key.indexOf('{');
-        int end = key.indexOf('}', start + 1);
-        String tag = start >= 0 && end > start + 1 ? key.substring(start + 1, end) : key;
-        int crc = 0;
-        for (byte b : tag.getBytes(StandardCharsets.UTF_8)) {
-            crc ^= (b & 255) << 8;
-            for (int i = 0; i < 8; i++) {
-                crc = ((crc << 1) ^ ((crc & 0x8000) == 0 ? 0 : 0x1021)) & 0xffff;
-            }
-        }
-        return crc % MigrationTopology.SLOT_COUNT;
+        return RedisClusterTopology.slots(target).map(slots -> new MigrationMemoryGuard(settings, provider, target, slots));
     }
 
     private Primary owner(String key) {
-        return primaries.get(owners == null ? "standalone" : owners[slot(key)]);
+        return primaries.get(owners == null ? "standalone" : owners[RedisClusterTopology.slot(key)]);
     }
 
     static long size(String value) {
@@ -193,7 +179,7 @@ final class MigrationMemoryGuard {
         List<Future<?>> checks = new ArrayList<>();
         if (owners != null) {
             checks.add(target.cluster(List.of("SLOTS")).map(slots -> {
-                if (!Arrays.equals(owners, MigrationTopology.owners(slots))) {
+                if (!Arrays.equals(owners, RedisClusterTopology.owners(slots))) {
                     throw new IllegalStateException("Redis slot ownership changed during migration");
                 }
                 return null;
@@ -263,7 +249,7 @@ final class MigrationMemoryGuard {
                 if (owners == null || runId != null) {
                     return api.info(List.of());
                 }
-                return MigrationTopology.verifyPrimary(api, id).compose(primary -> primary.info(List.of()));
+                return RedisClusterTopology.verifyPrimary(api, id).compose(primary -> primary.info(List.of()));
             }).map(response -> {
                 Map<String, String> info = fields(response);
                 String currentId = info.get("run_id");

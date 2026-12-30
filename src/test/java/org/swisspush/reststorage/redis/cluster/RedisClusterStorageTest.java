@@ -3,6 +3,7 @@ package org.swisspush.reststorage.redis.cluster;
 import io.vertx.core.DeploymentOptions;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
+import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.json.JsonObject;
@@ -32,6 +33,8 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 import static org.junit.Assert.*;
@@ -149,6 +152,57 @@ public class RedisClusterStorageTest {
         RedisProvider provider = () -> Future.succeededFuture(api);
         ModuleConfiguration config = new ModuleConfiguration().storageType(ModuleConfiguration.StorageType.redis);
         return new RedisStorage(vertx, config, provider, exceptionFactory);
+    }
+
+    @Test
+    public void memorySamplingUsesStandaloneFallbackAndSkipsRootWrites() {
+        FakeRedisAPI api = new FakeRedisAPI(inv -> {
+            if (inv.command == Command.INFO && inv.args.contains("cluster")) {
+                return bulk("cluster_enabled:0\r\n");
+            }
+            if (inv.command == Command.INFO && inv.args.contains("memory")) {
+                return bulk("used_memory:30\r\nmaxmemory:0\r\ntotal_system_memory:120\r\n");
+            }
+            return bulk("redis_version:7.2.0\r\n");
+        });
+        ModuleConfiguration config = new ModuleConfiguration().storageType(ModuleConfiguration.StorageType.rediscluster)
+                .rejectStorageWriteOnLowMemory(true);
+        RedisClusterStorage storage = new RedisClusterStorage(vertx, config, () -> Future.succeededFuture(api), exceptionFactory);
+        assertEquals(Optional.of(25f), storage.getCurrentMemoryUsage("/team/item"));
+        assertEquals(Optional.of(25f), storage.getCurrentMemoryUsage("/other/item"));
+        assertEquals(Optional.empty(), storage.getCurrentMemoryUsage("/"));
+        assertTrue(api.byCommand(Command.CLUSTER).isEmpty());
+    }
+
+    @Test
+    public void discardReadingsWhenSlotOwnershipChangesDuringSampling(TestContext context) {
+        AtomicInteger slotQueries = new AtomicInteger();
+        FakeRedisAPI api = new FakeRedisAPI(inv -> {
+            if (inv.command == Command.INFO && inv.args.contains("cluster")) {
+                return bulk("cluster_enabled:1\r\n");
+            }
+            if (inv.command == Command.INFO && inv.args.contains("memory")) {
+                return bulk("used_memory:75\r\nmaxmemory:100\r\ntotal_system_memory:1000\r\n");
+            }
+            if (inv.command == Command.CLUSTER && inv.args.contains("MYID")) {
+                return bulk("original");
+            }
+            if (inv.command == Command.CLUSTER && inv.args.contains("SLOTS")) {
+                String owner = slotQueries.incrementAndGet() == 4 ? "replacement" : "original";
+                return multiResponse(multiResponse(number(0), number(16383),
+                        multiResponse(bulk("127.0.0.1"), number(6379), bulk(owner))));
+            }
+            return bulk("redis_version:7.2.0\r\n");
+        });
+        RedisClusterStorage storage = newClusterStorage(api);
+        storage.calculateCurrentMemoryUsage().compose(first -> {
+            context.assertEquals(Optional.of(75f), first);
+            context.assertEquals(first, storage.getCurrentMemoryUsage("/team/item"));
+            return storage.calculateCurrentMemoryUsage();
+        }).onComplete(context.asyncAssertSuccess(second -> {
+            context.assertEquals(Optional.empty(), second);
+            context.assertEquals(Optional.empty(), storage.getCurrentMemoryUsage("/team/item"));
+        }));
     }
 
     @Test
@@ -745,6 +799,47 @@ public class RedisClusterStorageTest {
             context.assertEquals("rest-storage:expirable", zcountCalls.get(0).args.get(0));
             async.complete();
         }, "100");
+    }
+
+    @Test
+    public void cleanupRotatesBusyPartitionsDespiteRegistryOrderAndCountOnlyCalls(TestContext context) {
+        List<String> visited = new ArrayList<>();
+        FakeRedisAPI api = new FakeRedisAPI(inv -> {
+            if (inv.command == Command.SMEMBERS) {
+                return visited.size() == 1
+                        ? multiResponse(bulk("gamma"), bulk("alpha"), bulk("beta"))
+                        : multiResponse(bulk("alpha"), bulk("beta"), bulk("gamma"));
+            }
+            if (inv.command == Command.EVALSHA) {
+                visited.add(inv.args.get(2));
+                return number(1); // Every partition always has enough work to spend the entire budget.
+            }
+            if (inv.command == Command.ZCOUNT) {
+                return number(10);
+            }
+            return bulk("");
+        });
+        RedisClusterStorage storage = newClusterStorage(api);
+        Future<Void> runs = Future.succeededFuture();
+        for (String limit : List.of("1", "0", "1", "1", "1")) {
+            runs = runs.compose(v -> {
+                Promise<Void> done = Promise.promise();
+                storage.cleanup(result -> {
+                    if (result.error) {
+                        done.fail(result.errorMessage);
+                    } else {
+                        done.complete();
+                    }
+                }, limit);
+                return done.future();
+            });
+        }
+        runs.onComplete(context.asyncAssertSuccess(v -> {
+            String prefix = "rest-storage:cluster:expirable:";
+            context.assertEquals(List.of(prefix + "{alpha}", prefix + "{beta}", prefix + "{gamma}",
+                    prefix + "{alpha}"), visited);
+            context.assertEquals(15, api.byCommand(Command.ZCOUNT).size());
+        }));
     }
 
     @Test

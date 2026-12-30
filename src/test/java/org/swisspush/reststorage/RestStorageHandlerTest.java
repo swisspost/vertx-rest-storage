@@ -550,7 +550,7 @@ public class RestStorageHandlerTest {
 
         // ARRANGE
         when(request.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap().add(HttpRequestHeader.IMPORTANCE_LEVEL_HEADER.getName(), "50"));
-        when(storage.getCurrentMemoryUsage()).thenReturn(Optional.empty());
+        when(storage.getCurrentMemoryUsage("/some/resource")).thenReturn(Optional.empty());
 
         // ACT
         restStorageHandler.handle(request);
@@ -567,7 +567,7 @@ public class RestStorageHandlerTest {
 
         // ARRANGE
         when(request.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap().add(HttpRequestHeader.IMPORTANCE_LEVEL_HEADER.getName(), "50"));
-        when(storage.getCurrentMemoryUsage()).thenReturn(Optional.of(75f));
+        when(storage.getCurrentMemoryUsage("/some/resource")).thenReturn(Optional.of(75f));
 
         // ACT
         restStorageHandler.handle(request);

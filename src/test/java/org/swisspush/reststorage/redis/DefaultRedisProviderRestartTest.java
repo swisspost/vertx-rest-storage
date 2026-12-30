@@ -2,12 +2,16 @@ package org.swisspush.reststorage.redis;
 
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
+import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.net.NetServer;
 import io.vertx.core.net.NetSocket;
 import io.vertx.core.parsetools.RecordParser;
 import io.vertx.redis.client.Command;
+import io.vertx.redis.client.Redis;
 import io.vertx.redis.client.RedisAPI;
+import io.vertx.redis.client.RedisConnection;
+import io.vertx.redis.client.RedisOptions;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -35,7 +39,9 @@ import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.mockito.Matchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.swisspush.reststorage.exception.RestStorageExceptionFactory.newRestStorageWastefulExceptionFactory;
@@ -67,6 +73,48 @@ public class DefaultRedisProviderRestartTest {
             configuration.redisReconnectAttempts(0);
         }
         get(vertx.close());
+    }
+
+    @Test(timeout = 15000)
+    public void closeInvalidatesLateConnectionsWithoutDisturbingTheNextAttempt() throws Exception {
+        List<Promise<RedisConnection>> attempts = new ArrayList<>();
+        List<Redis> clients = new ArrayList<>();
+        configuration = new ModuleConfiguration().redisReconnectAttempts(2);
+        DefaultRedisProvider provider = new DefaultRedisProvider(vertx, configuration,
+                newRestStorageWastefulExceptionFactory()) {
+            @Override
+            Redis createClient(RedisOptions options) {
+                Redis client = mock(Redis.class);
+                Promise<RedisConnection> attempt = Promise.promise();
+                when(client.connect()).thenReturn(attempt.future());
+                when(client.close()).thenReturn(Future.succeededFuture());
+                attempts.add(attempt);
+                clients.add(client);
+                return client;
+            }
+        };
+
+        Future<RedisAPI> first = provider.redis();
+        get(provider.close());
+        assertTrue(first.failed());
+        verify(clients.get(0)).close();
+        Future<RedisAPI> second = provider.redis();
+        get(provider.close());
+        assertTrue(second.failed());
+        Future<RedisAPI> current = provider.redis();
+        assertEquals(3, attempts.size());
+
+        RedisConnection stale = mock(RedisConnection.class);
+        attempts.get(0).complete(stale);
+        verify(stale).close();
+        assertSame(current, provider.redis());
+        attempts.get(1).fail("old connection failed");
+        verify(clients.get(2), never()).close();
+        assertSame(current, provider.redis());
+        attempts.get(2).complete(mock(RedisConnection.class));
+        assertSame(get(current), get(provider.redis()));
+        assertNull(reconnectTimer(provider));
+        get(provider.close());
     }
 
     @Test(timeout = 15000)

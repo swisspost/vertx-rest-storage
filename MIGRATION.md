@@ -50,6 +50,9 @@ Target prefixes must be disjoint from each other, the partition registry and the
 namespaces. Equal prefixes and prefixes nested under another with a colon separator fail validation.
 Keep `{` out of target prefixes. Redis uses the first opening brace to locate the hash tag, so a brace
 in a prefix can send a document to a different slot from its collection or expiry index.
+The destination `lockPrefix` must also exclude `}` for a new copy. The migration uses the
+partition registry key as a hash tag for its write permit. A closing brace would truncate
+the tag and cause `CROSSSLOT`. Preview and live preflight reject this before writing any keys.
 
 **Existing cluster deployments.** Changing defaults does not rename keys already stored in a cluster.
 To keep using an existing cluster layout, configure all six data prefixes to match the stored keys on every
